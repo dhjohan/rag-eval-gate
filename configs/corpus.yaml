@@ -177,3 +177,13 @@ documents:
   category: fda_digital_health
   local_filename: FDA-RFW-Technology-in-Medical-Devices.pdf
   expected_sha256: 1ce44482ab855ae608af2ab3875a668af9cb7531b7b4b81a060b4f65944cba23
+- doc_id: fda-neonatal-safety-studies-guidance
+  title: FDA Neonatal Safety Studies Guidance
+  category: fda_digital_health
+  local_filename: FDA-Neonatal_Safety_Studies_Guidance.pdf
+  expected_sha256: d2d0b2f9d2c76585c11c4aaa1fb570d1b505e916d013c5d426b1c4662adc806c
+- doc_id: fda-physiologic-control-guidance
+  title: FDA Physiologic Control Guidance
+  category: fda_digital_health
+  local_filename: FDA-Physiologic-Control-Guidance.pdf
+  expected_sha256: f7b5c15fd068ec720991f1db8add8a9f7860b06951a527c6e212faa23bd65dde
