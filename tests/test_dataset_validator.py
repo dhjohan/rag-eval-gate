@@ -183,6 +183,46 @@ def test_missing_document_is_reported() -> None:
         resolve_citation(_anchor(1, "x", doc_id="nope"), {})
 
 
+def test_unicode_quote_fold_resolves_to_true_offsets() -> None:
+    document = _build_document(['He said "define, document" plainly.'])
+    anchor = _anchor(1, "He said \u201cdefine, document\u201d plainly.")
+
+    resolved = resolve_citation(anchor, {"synthetic-doc": document})
+
+    assert resolved.start_char is not None and resolved.end_char is not None
+    assert (
+        document.full_text[resolved.start_char : resolved.end_char]
+        == 'He said "define, document" plainly.'
+    )
+
+
+def test_unicode_fold_and_whitespace_flexible_combine() -> None:
+    document = _build_document(['The rule says "define,\ndocument" exactly.'])
+    anchor = _anchor(1, "The rule says \u201cdefine, document\u201d exactly.")
+
+    resolved = resolve_citation(anchor, {"synthetic-doc": document})
+
+    assert resolved.start_char is not None and resolved.end_char is not None
+    slice_text = document.full_text[resolved.start_char : resolved.end_char]
+    assert _normalise(slice_text) == 'The rule says "define, document" exactly.'
+
+
+def test_missing_quote_error_names_doc_id() -> None:
+    document = _build_document(["The cybersecurity plan is documented here."])
+    anchor = _anchor(1, "cybersecurity plan is mandatory", doc_id="other-doc")
+
+    with pytest.raises(CitationError, match="not found in 'other-doc'"):
+        resolve_citation(anchor, {"other-doc": document})
+
+
+def test_wrong_page_error_names_doc_id() -> None:
+    document = _build_document(["Unique alpha phrase here.", "Another beta phrase there."])
+    anchor = _anchor(1, "beta phrase", doc_id="other-doc")
+
+    with pytest.raises(CitationError, match="not found in 'other-doc' on page 1"):
+        resolve_citation(anchor, {"other-doc": document})
+
+
 # -- wrong page & cross page -------------------------------------------------
 
 

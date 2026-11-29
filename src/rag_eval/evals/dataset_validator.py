@@ -6,13 +6,16 @@ The validator resolves each :class:`CitationAnchor` to exact
 Resolution rules:
 
 1. Search the *page slice* ``full_text[page.start_char:page.end_char]`` first.
-2. Fall back to a whitespace-flexible regex built token-by-token
-   (``r"\s+".join(...)``) so PDF line wraps, tabs, and multi-spaces match while
-   the returned indices remain true ``full_text`` offsets.
+2. Fall back to a length-preserving Unicode fold (curly quotes, dashes, NBSP)
+   so quotes pasted from rendered PDFs still match, then to a
+   whitespace-flexible regex built token-by-token (``r"\s+".join(...)``) so
+   PDF line wraps, tabs, and multi-spaces match while the returned indices
+   remain true ``full_text`` offsets.
 3. If the quote spans a page break, search the combined contiguous slice
    ``full_text[page.start_char:next_page.end_char]`` and set ``page_end``.
 4. Ambiguity is rejected for both exact and regex matches.
-5. Otherwise report where the quote actually lives (or the closest snippet).
+5. Otherwise report where the quote actually lives (or the closest snippet),
+   always naming the ``doc_id`` that was searched.
 """
 
 from __future__ import annotations
@@ -167,13 +170,41 @@ def load_documents(docs_dir: str | Path) -> dict[str, CanonicalDocument]:
 
 # -- quote matching ---------------------------------------------------------
 
+# Length-preserving fold of typographic characters to their ASCII equivalents.
+# Because every entry maps one code point to one code point, offsets computed
+# on the folded text are still true offsets in the original text.
+_UNICODE_FOLDS = str.maketrans(
+    {
+        "\u2018": "'",  # left single quote
+        "\u2019": "'",  # right single quote
+        "\u201a": "'",  # single low-9 quote
+        "\u201b": "'",  # single high-reversed-9 quote
+        "\u201c": '"',  # left double quote
+        "\u201d": '"',  # right double quote
+        "\u201e": '"',  # double low-9 quote
+        "\u201f": '"',  # double high-reversed-9 quote
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2212": "-",  # minus sign
+        "\u00a0": " ",  # no-break space
+        "\u2007": " ",  # figure space
+        "\u202f": " ",  # narrow no-break space
+    }
+)
+
+
+def _fold(text: str) -> str:
+    """Fold typographic characters to ASCII without changing the length."""
+    return text.translate(_UNICODE_FOLDS)
+
 
 def _locate(slice_text: str, quote: str) -> list[tuple[int, int]]:
     """Return all ``(start, end)`` matches of ``quote`` inside ``slice_text``.
 
-    Exact substring matches win; only when none exist is the whitespace-flexible
-    regex tried. Offsets are slice-relative. Overlapping occurrences are counted
-    so ambiguity is detected.
+    Exact substring matches win; only when none exist are the Unicode-folded
+    text and the whitespace-flexible regex tried. Offsets are slice-relative
+    and remain valid for the original text because the fold is length-preserving.
+    Overlapping occurrences are counted so ambiguity is detected.
     """
     exact: list[tuple[int, int]] = []
     cursor = 0
@@ -186,13 +217,38 @@ def _locate(slice_text: str, quote: str) -> list[tuple[int, int]]:
     if exact:
         return exact
 
+    folded_text = _fold(slice_text)
+    folded_quote = _fold(quote)
+    if folded_text != slice_text or folded_quote != quote:
+        folded_exact: list[tuple[int, int]] = []
+        cursor = 0
+        while True:
+            index = folded_text.find(folded_quote, cursor)
+            if index == -1:
+                break
+            folded_exact.append((index, index + len(folded_quote)))
+            cursor = index + 1
+        if folded_exact:
+            return folded_exact
+
     tokens = quote.split()
     if not tokens:
         return []
     pattern = r"\s+".join(re.escape(token) for token in tokens)
-    return [
+    matches = [
         (match.start(1), match.end(1))
         for match in re.finditer(f"(?=({pattern}))", slice_text)
+    ]
+    if matches:
+        return matches
+
+    folded_tokens = folded_quote.split()
+    if not folded_tokens:
+        return []
+    folded_pattern = r"\s+".join(re.escape(token) for token in folded_tokens)
+    return [
+        (match.start(1), match.end(1))
+        for match in re.finditer(f"(?=({folded_pattern}))", folded_text)
     ]
 
 
@@ -202,8 +258,9 @@ def _doc_text_sha256(document: CanonicalDocument) -> str:
 
 def _ambiguous(anchor: CitationAnchor, count: int, suffix: str = "") -> CitationError:
     return CitationError(
-        f"quote appears {count} times on page {anchor.page_num}{suffix}; "
-        "make the evidence_quote slightly longer to disambiguate"
+        f"quote appears {count} times on page {anchor.page_num} of "
+        f"'{anchor.doc_id}'{suffix}; make the evidence_quote slightly longer "
+        "to disambiguate"
     )
 
 
@@ -227,21 +284,23 @@ def _closest_match(
     A required long token narrows the candidate pages, so this stays cheap on
     large documents.
     """
-    tokens = [token for token in re.split(r"\W+", quote) if len(token) >= 4]
+    folded_quote = _fold(quote)
+    tokens = [token for token in re.split(r"\W+", folded_quote) if len(token) >= 4]
     key = max(tokens, key=len).lower() if tokens else None
     best_ratio = 0.0
     best: tuple[int, int, str] | None = None
     for page in document.pages:
-        text = document.full_text[page.start_char : page.end_char]
+        text = _fold(document.full_text[page.start_char : page.end_char])
         if not text:
             continue
         if key is not None and key not in text.lower():
             continue
-        matcher = difflib.SequenceMatcher(None, quote, text, autojunk=False)
-        match = matcher.find_longest_match(0, len(quote), 0, len(text))
-        ratio = match.size / max(1, len(quote))
+        matcher = difflib.SequenceMatcher(None, folded_quote, text, autojunk=False)
+        match = matcher.find_longest_match(0, len(folded_quote), 0, len(text))
+        ratio = match.size / max(1, len(folded_quote))
         if ratio < min_ratio or ratio <= best_ratio:
             continue
+        # The fold is length-preserving, so the folded offset is a true offset.
         start = page.start_char + match.b
         snippet = document.full_text[start : start + len(quote)]
         best_ratio = ratio
@@ -316,15 +375,17 @@ def resolve_citation(
         )
         offset = first_page.start_char + (first_matches[0][0] if first_matches else 0)
         raise CitationError(
-            f"quote not found on page {anchor.page_num}; found on page {page_list} "
-            f"instead (line {_line_number(document.full_text, offset)})"
+            f"quote not found in '{anchor.doc_id}' on page {anchor.page_num}; "
+            f"found on page {page_list} instead "
+            f"(line {_line_number(document.full_text, offset)})"
         )
 
     closest = _closest_match(document, quote)
     if closest is not None:
         page_num, offset, snippet = closest
         raise CitationError(
-            f"quote not found; closest match is on page {page_num} at "
+            f"quote not found in '{anchor.doc_id}' (page {anchor.page_num}); "
+            f"closest match is on page {page_num} at "
             f"line {_line_number(document.full_text, offset)}: {snippet!r}"
         )
     raise CitationError(
