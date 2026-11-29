@@ -33,6 +33,7 @@ from rag_eval.evals.dataset import (
 from rag_eval.evals.dataset_validator import (
     CitationError,
     DatasetError,
+    clean_evidence_quote,
     load_documents,
     resolve_citation,
 )
@@ -121,9 +122,14 @@ def _blank_draft(qa_id: str, doc_id: str) -> dict[str, Any]:
 def _build_payload(draft: dict[str, Any], citations: Sequence[dict[str, Any]]) -> dict[str, Any]:
     category = draft.get("category", "single_fact")
     unanswerable = category == "unanswerable"
-    payload_citations = (
-        [] if unanswerable else [dict(citation) for citation in citations]
-    )
+    payload_citations: list[dict[str, Any]] = []
+    if not unanswerable:
+        for citation in citations:
+            cleaned = dict(citation)
+            cleaned["evidence_quote"] = clean_evidence_quote(
+                str(cleaned.get("evidence_quote", ""))
+            )
+            payload_citations.append(cleaned)
     return {
         "qa_id": draft.get("qa_id", ""),
         "question": draft.get("question", ""),

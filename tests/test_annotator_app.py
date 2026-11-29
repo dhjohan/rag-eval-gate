@@ -172,6 +172,33 @@ def test_build_payload_copies_citations_for_answerable_items() -> None:
     assert payload["citations"][0] is not citations[0]
 
 
+def test_build_payload_cleans_json_escaped_citation_quotes() -> None:
+    module = _module()
+    draft = {
+        "qa_id": "qa_001",
+        "question": "q",
+        "reference_answer": "a",
+        "category": "single_fact",
+        "difficulty": "easy",
+        "notes": "",
+    }
+    citations = [
+        {
+            "doc_id": "synthetic-doc",
+            "page_num": 1,
+            "evidence_quote": 'defines \\"establish\\" to mean \\"implement.\\"',
+        }
+    ]
+
+    payload = module._build_payload(draft, citations)
+
+    assert payload["citations"][0]["evidence_quote"] == (
+        'defines "establish" to mean "implement."'
+    )
+    # The widget/session citation is not mutated in place.
+    assert citations[0]["evidence_quote"] == 'defines \\"establish\\" to mean \\"implement.\\"'
+
+
 def test_build_payload_drops_citations_for_unanswerable_items() -> None:
     module = _module()
     draft = {

@@ -193,63 +193,122 @@ _UNICODE_FOLDS = str.maketrans(
 )
 
 
+# Common invisible characters that PDFs and copy/paste add to quotes.
+_ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
+_ZERO_WIDTH = str.maketrans("", "", _ZERO_WIDTH_CHARS)
+
+# JSON/Python escapes users paste when copying from a JSONL file or repr().
+_ESCAPE_RE = re.compile(r'\\(["\\/bfnrt])')
+_ESCAPES = {
+    '"': '"',
+    "\\": "\\",
+    "/": "/",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+}
+
+
 def _fold(text: str) -> str:
     """Fold typographic characters to ASCII without changing the length."""
     return text.translate(_UNICODE_FOLDS)
 
 
-def _locate(slice_text: str, quote: str) -> list[tuple[int, int]]:
-    """Return all ``(start, end)`` matches of ``quote`` inside ``slice_text``.
+def clean_evidence_quote(quote: str) -> str:
+    """Decode JSON-style escapes and drop invisible paste artifacts.
 
-    Exact substring matches win; only when none exist are the Unicode-folded
-    text and the whitespace-flexible regex tried. Offsets are slice-relative
-    and remain valid for the original text because the fold is length-preserving.
-    Overlapping occurrences are counted so ambiguity is detected.
+    Annotators sometimes copy ``evidence_quote`` from a ``.jsonl`` file or a
+    Python ``repr``, leaving literal ``\\"`` sequences, and PDFs can add
+    zero-width spaces or soft hyphens.  The visible text is unchanged, so the
+    cleaned quote still resolves to the canonical document text.
     """
-    exact: list[tuple[int, int]] = []
+    decoded = _ESCAPE_RE.sub(lambda match: _ESCAPES[match.group(1)], quote)
+    return decoded.translate(_ZERO_WIDTH)
+
+
+def _exact_matches(text: str, needle: str) -> list[tuple[int, int]]:
+    matches: list[tuple[int, int]] = []
+    if not needle:
+        return matches
     cursor = 0
     while True:
-        index = slice_text.find(quote, cursor)
+        index = text.find(needle, cursor)
         if index == -1:
             break
-        exact.append((index, index + len(quote)))
+        matches.append((index, index + len(needle)))
         cursor = index + 1
-    if exact:
-        return exact
+    return matches
 
-    folded_text = _fold(slice_text)
-    folded_quote = _fold(quote)
-    if folded_text != slice_text or folded_quote != quote:
-        folded_exact: list[tuple[int, int]] = []
-        cursor = 0
-        while True:
-            index = folded_text.find(folded_quote, cursor)
-            if index == -1:
-                break
-            folded_exact.append((index, index + len(folded_quote)))
-            cursor = index + 1
-        if folded_exact:
-            return folded_exact
 
-    tokens = quote.split()
+def _regex_matches(text: str, needle: str) -> list[tuple[int, int]]:
+    tokens = needle.split()
     if not tokens:
         return []
     pattern = r"\s+".join(re.escape(token) for token in tokens)
-    matches = [
+    return [
         (match.start(1), match.end(1))
-        for match in re.finditer(f"(?=({pattern}))", slice_text)
+        for match in re.finditer(f"(?=({pattern}))", text)
     ]
+
+
+def _clean_with_map(text: str) -> tuple[str, list[int]]:
+    """Remove invisible characters, keeping cleaned-index -> original-index map."""
+    cleaned: list[str] = []
+    index_map: list[int] = []
+    for index, character in enumerate(text):
+        if character in _ZERO_WIDTH_CHARS:
+            continue
+        cleaned.append(character)
+        index_map.append(index)
+    index_map.append(len(text))
+    return "".join(cleaned), index_map
+
+
+def _locate(slice_text: str, quote: str) -> list[tuple[int, int]]:
+    """Return all ``(start, end)`` matches of ``quote`` inside ``slice_text``.
+
+    Exact substring matches win; only when none exist are the cleaned quote,
+    Unicode-folded text, and whitespace-flexible regex tried. Offsets are
+    slice-relative and remain valid for the original text because the fold is
+    length-preserving. Overlapping occurrences are counted so ambiguity is
+    detected.
+    """
+    exact = _exact_matches(slice_text, quote)
+    if exact:
+        return exact
+
+    cleaned_quote = clean_evidence_quote(quote)
+    folded_text = _fold(slice_text)
+    folded_quote = _fold(cleaned_quote)
+    if folded_text != slice_text or folded_quote != quote:
+        folded_exact = _exact_matches(folded_text, folded_quote)
+        if folded_exact:
+            return folded_exact
+
+    matches = _regex_matches(slice_text, cleaned_quote)
     if matches:
         return matches
 
-    folded_tokens = folded_quote.split()
-    if not folded_tokens:
-        return []
-    folded_pattern = r"\s+".join(re.escape(token) for token in folded_tokens)
-    return [
-        (match.start(1), match.end(1))
-        for match in re.finditer(f"(?=({folded_pattern}))", folded_text)
-    ]
+    folded_matches = _regex_matches(folded_text, folded_quote)
+    if folded_matches:
+        return folded_matches
+
+    if cleaned_quote != quote or any(
+        character in _ZERO_WIDTH_CHARS for character in slice_text
+    ):
+        cleaned_text, index_map = _clean_with_map(slice_text)
+        folded_cleaned = _fold(cleaned_text)
+        cleaned_matches = _exact_matches(folded_cleaned, folded_quote)
+        if not cleaned_matches:
+            cleaned_matches = _regex_matches(folded_cleaned, folded_quote)
+        if cleaned_matches:
+            return [
+                (index_map[start], index_map[end - 1] + 1)
+                for start, end in cleaned_matches
+            ]
+    return []
 
 
 def _doc_text_sha256(document: CanonicalDocument) -> str:

@@ -207,6 +207,33 @@ def test_unicode_fold_and_whitespace_flexible_combine() -> None:
     assert _normalise(slice_text) == 'The rule says "define, document" exactly.'
 
 
+def test_json_escaped_quote_with_line_wrap_resolves() -> None:
+    document = _build_document(
+        ['defines "establish" to mean "define,\ndocument, and implement."']
+    )
+    anchor = _anchor(
+        1, 'defines \\"establish\\" to mean \\"define, document, and implement.\\"'
+    )
+
+    resolved = resolve_citation(anchor, {"synthetic-doc": document})
+
+    assert resolved.start_char is not None and resolved.end_char is not None
+    slice_text = document.full_text[resolved.start_char : resolved.end_char]
+    assert _normalise(slice_text) == (
+        'defines "establish" to mean "define, document, and implement."'
+    )
+
+
+def test_zero_width_space_and_soft_hyphen_in_quote_are_ignored() -> None:
+    document = _build_document(["alpha beta gamma"])
+    anchor = _anchor(1, "alpha \u200bbeta\u00ad gamma")
+
+    resolved = resolve_citation(anchor, {"synthetic-doc": document})
+
+    assert resolved.start_char is not None and resolved.end_char is not None
+    assert document.full_text[resolved.start_char : resolved.end_char] == "alpha beta gamma"
+
+
 def test_missing_quote_error_names_doc_id() -> None:
     document = _build_document(["The cybersecurity plan is documented here."])
     anchor = _anchor(1, "cybersecurity plan is mandatory", doc_id="other-doc")
