@@ -817,9 +817,10 @@ class _FakeStreamlit(ModuleType):
         return [_Column(self) for _ in range(count)]
 
     def selectbox(
-        self, _label: str, options: Any, *, index: int = 0, **_kwargs: Any
+        self, _label: str, options: Any, *, index: int | None = 0, **_kwargs: Any
     ) -> Any:
-        return options[index]
+        # Streamlit's index=None renders the placeholder (no selection).
+        return None if index is None else options[index]
 
     def text_input(
         self, _label: str, *, value: str = "", **_kwargs: Any

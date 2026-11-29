@@ -200,9 +200,44 @@ def main() -> None:
         return f"{title} ({doc_id})"
 
     # Size document pickers to the longest rendered label so the dropdown can
-    # show the full "Title (doc_id)" text instead of truncating it.
+    # show the full "Title (doc_id)" text instead of truncating it. 14px Source
+    # Sans averages ~6.5px per character; the listbox is portalled outside the
+    # column, so target it by aria-label.
     _longest_label = max(len(_doc_label(doc_id)) for doc_id in doc_ids)
-    DOC_PICKER_WIDTH = min(1400, max(420, int(_longest_label * 8) + 56))
+    DOC_PICKER_WIDTH = min(1400, max(420, int(_longest_label * 6.5) + 48))
+    st.markdown(
+        f"""
+        <style>
+        /* Right-align the wide popover to the picker so it never runs past
+           the viewport, and let long labels wrap when the pane is narrow. */
+        div[role="listbox"][aria-label="Document"],
+        div[role="listbox"][aria-label="doc_id"] {{
+            width: min({DOC_PICKER_WIDTH}px, calc(100vw - 32px)) !important;
+            min-width: 0 !important;
+            max-width: none !important;
+            position: relative !important;
+            left: 100% !important;
+            transform: translateX(-100%) !important;
+        }}
+        div[role="listbox"][aria-label="Document"] [role="option"],
+        div[role="listbox"][aria-label="doc_id"] [role="option"] {{
+            height: auto !important;
+            min-height: 40px;
+        }}
+        div[role="listbox"][aria-label="Document"] [role="option"] > div,
+        div[role="listbox"][aria-label="doc_id"] [role="option"] > div {{
+            white-space: normal !important;
+            overflow: visible !important;
+            height: auto !important;
+        }}
+        div:has(> div[role="listbox"][aria-label="Document"]),
+        div:has(> div[role="listbox"][aria-label="doc_id"]) {{
+            overflow: visible !important;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
     # Schema-invalid lines stay in the file untouched, but they cannot be
     # edited here: they are excluded from the load dropdown and reported once.
@@ -291,22 +326,26 @@ def main() -> None:
         st.caption(f"docs: {docs_dir}")
         st.caption(f"dataset: {dataset_path}")
 
+    # Global full-width document picker: it must show the longest label.
+    st.subheader("Document")
+    selected_doc = st.selectbox(
+        "Document",
+        doc_ids,
+        index=doc_ids.index(draft.get("doc_id", doc_ids[0]))
+        if draft.get("doc_id") in doc_ids
+        else 0,
+        key=f"selected_doc_{token}",
+        format_func=_doc_label,
+        label_visibility="collapsed",
+        width="stretch",
+        filter_mode="contains",
+    )
+
     left, right = st.columns(2)
 
     # -- left: source document ---------------------------------------------
     with left:
         st.subheader("Source document")
-        selected_doc = st.selectbox(
-            "Document",
-            doc_ids,
-            index=doc_ids.index(draft.get("doc_id", doc_ids[0]))
-            if draft.get("doc_id") in doc_ids
-            else 0,
-            key=f"selected_doc_{token}",
-            format_func=_doc_label,
-            width=DOC_PICKER_WIDTH,
-            filter_mode="contains",
-        )
         document = documents[selected_doc]
         page_numbers = [page.page_num for page in document.pages]
         first_citation = (
@@ -413,154 +452,156 @@ def main() -> None:
             "Notes", value=draft.get("notes", ""), key=f"notes_{token}"
         )
 
-        unanswerable = draft["category"] == "unanswerable"
-        st.markdown("**Citations**")
-        if unanswerable:
-            st.info("Unanswerable items carry no citations; the citation editor is disabled.")
-        else:
-            cit_options = [EMPTY_DOC_ID, *doc_ids]
-            for index, citation in enumerate(st.session_state.citations):
-                doc_col, page_col, quote_col, remove_col = st.columns([3, 1, 4, 1])
-                current_doc = citation.get("doc_id", EMPTY_DOC_ID)
-                citation["doc_id"] = doc_col.selectbox(
-                    "doc_id",
-                    cit_options,
-                    index=cit_options.index(current_doc)
-                    if current_doc in cit_options
-                    else 0,
-                    key=f"cit_doc_{token}_{index}",
-                    format_func=_doc_label,
-                    width=DOC_PICKER_WIDTH,
-                    filter_mode="contains",
+    # Citations get their own full-width row so the doc_id picker can show the
+    # longest document label; the two sections above stay aligned.
+    st.divider()
+    st.subheader("Citations")
+    unanswerable = draft["category"] == "unanswerable"
+    if unanswerable:
+        st.info("Unanswerable items carry no citations; the citation editor is disabled.")
+    else:
+        for index, citation in enumerate(st.session_state.citations):
+            current_doc = citation.get("doc_id") or None
+            chosen_doc = st.selectbox(
+                "doc_id",
+                doc_ids,
+                index=doc_ids.index(current_doc) if current_doc in doc_ids else None,
+                key=f"cit_doc_{token}_{index}",
+                format_func=_doc_label,
+                placeholder="Search or paste a doc_id…",
+                width="stretch",
+                filter_mode="contains",
+            )
+            citation["doc_id"] = chosen_doc or EMPTY_DOC_ID
+            page_col, quote_col, remove_col = st.columns([1, 5, 1])
+            citation["page_num"] = int(
+                page_col.number_input(
+                    "page",
+                    min_value=1,
+                    value=int(citation.get("page_num", 1)),
+                    step=1,
+                    key=f"cit_page_{token}_{index}",
                 )
-                citation["page_num"] = int(
-                    page_col.number_input(
-                        "page",
-                        min_value=1,
-                        value=int(citation.get("page_num", 1)),
-                        step=1,
-                        key=f"cit_page_{token}_{index}",
-                    )
-                )
-                citation["evidence_quote"] = quote_col.text_area(
-                    "evidence_quote",
-                    value=citation.get("evidence_quote", ""),
-                    key=f"cit_quote_{token}_{index}",
-                    height=68,
-                )
-                if remove_col.button("✕", key=f"cit_remove_{token}_{index}"):
-                    st.session_state.citations.pop(index)
-                    st.session_state.token += 1
-                    st.rerun()
-
-            if st.button("Add citation", key=f"cit_add_{token}"):
-                st.session_state.citations.append(
-                    {
-                        "doc_id": EMPTY_DOC_ID,
-                        "page_num": selected_page,
-                        "evidence_quote": "",
-                    }
-                )
+            )
+            citation["evidence_quote"] = quote_col.text_area(
+                "evidence_quote",
+                value=citation.get("evidence_quote", ""),
+                key=f"cit_quote_{token}_{index}",
+                height=68,
+            )
+            if remove_col.button("✕", key=f"cit_remove_{token}_{index}"):
+                st.session_state.citations.pop(index)
                 st.session_state.token += 1
                 st.rerun()
 
-        verify_col, save_col = st.columns(2)
-
-        def _verify() -> None:
-            if unanswerable:
-                st.success("Unanswerable item: no citations required.")
-                return
-            citations = st.session_state.citations
-            if not citations:
-                st.error("An answerable item needs at least one citation.")
-                return
-            for number, citation in enumerate(citations, start=1):
-                if not str(citation.get("doc_id", "")):
-                    st.error(f"citation {number}: select a document (doc_id is empty)")
-                    continue
-                try:
-                    anchor = CitationAnchor(
-                        doc_id=citation.get("doc_id", ""),
-                        page_num=int(citation.get("page_num", 1)),
-                        evidence_quote=citation.get("evidence_quote", ""),
-                    )
-                    resolved = resolve_citation(anchor, documents)
-                except (CitationError, ValueError) as exc:
-                    st.error(f"citation {number}: {exc}")
-                else:
-                    st.success(
-                        f"citation {number}: [{resolved.start_char}, {resolved.end_char}] "
-                        f"page_end={resolved.page_end}"
-                    )
-
-        def _save() -> None:
-            if not unanswerable and any(
-                not str(citation.get("doc_id", ""))
-                for citation in st.session_state.citations
-            ):
-                st.error("Select a document for every citation before saving (doc_id is empty).")
-                return
-            payload = _build_payload(st.session_state.draft, st.session_state.citations)
-            try:
-                item = GoldenQAItem.model_validate(payload)
-            except Exception as exc:  # pydantic ValidationError
-                st.error(_format_validation_error(exc))
-                return
-            if not item.unanswerable:
-                # Validate against the canonical text, but keep writing the raw
-                # anchor: `dataset validate` is the single producer of resolved
-                # JSON, so the source JSONL diff stays free of offsets.
-                for number, anchor in enumerate(item.citations, start=1):
-                    try:
-                        resolve_citation(anchor, documents)
-                    except (CitationError, ValueError) as exc:
-                        st.error(f"citation {number}: {exc}")
-                        return
-            try:
-                current = _read_raw_items(dataset_path)
-            except AnnotatorDataError as exc:
-                st.error(str(exc))
-                return
-            # A draft that started as "<new>" must never silently replace an
-            # existing item: the user has to load that item first.
-            origin = st.session_state.get("draft_source", "<new>")
-            allow_replace = origin != "<new>" and item.qa_id == origin
-            if not allow_replace and any(
-                raw.get("qa_id") == item.qa_id for raw in current
-            ):
-                st.error(
-                    f"qa_id '{item.qa_id}' already exists in {dataset_path}; load the "
-                    "existing item from the dropdown instead of saving a new draft "
-                    "over it"
-                )
-                return
-            replaced = False
-            for index, raw in enumerate(current):
-                if raw.get("qa_id") == item.qa_id:
-                    current[index] = item.model_dump(mode="json")
-                    replaced = True
-                    break
-            if not replaced:
-                current.append(item.model_dump(mode="json"))
-            _atomic_write_jsonl(dataset_path, current)
-            st.session_state.flash = (
-                f"{'updated' if replaced else 'added'} {item.qa_id}"
+        if st.button("Add citation", key=f"cit_add_{token}"):
+            st.session_state.citations.append(
+                {
+                    "doc_id": EMPTY_DOC_ID,
+                    "page_num": selected_page,
+                    "evidence_quote": "",
+                }
             )
-            st.session_state.draft = _blank_draft(
-                _next_qa_id(current), st.session_state.draft.get("doc_id", doc_ids[0])
-            )
-            st.session_state.citations = [
-                {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
-            ]
-            st.session_state.draft_source = "<new>"
-            st.session_state.draft_baseline = _snapshot()
             st.session_state.token += 1
             st.rerun()
 
-        verify_col.button("Verify alignment", key=f"verify_{token}", on_click=_verify)
-        save_col.button(
-            "Save item", key=f"save_{token}", type="primary", on_click=_save
+    verify_col, save_col = st.columns(2)
+
+    def _verify() -> None:
+        if unanswerable:
+            st.success("Unanswerable item: no citations required.")
+            return
+        citations = st.session_state.citations
+        if not citations:
+            st.error("An answerable item needs at least one citation.")
+            return
+        for number, citation in enumerate(citations, start=1):
+            if not str(citation.get("doc_id", "")):
+                st.error(f"citation {number}: select a document (doc_id is empty)")
+                continue
+            try:
+                anchor = CitationAnchor(
+                    doc_id=citation.get("doc_id", ""),
+                    page_num=int(citation.get("page_num", 1)),
+                    evidence_quote=citation.get("evidence_quote", ""),
+                )
+                resolved = resolve_citation(anchor, documents)
+            except (CitationError, ValueError) as exc:
+                st.error(f"citation {number}: {exc}")
+            else:
+                st.success(
+                    f"citation {number}: [{resolved.start_char}, {resolved.end_char}] "
+                    f"page_end={resolved.page_end}"
+                )
+
+    def _save() -> None:
+        if not unanswerable and any(
+            not str(citation.get("doc_id", ""))
+            for citation in st.session_state.citations
+        ):
+            st.error("Select a document for every citation before saving (doc_id is empty).")
+            return
+        payload = _build_payload(st.session_state.draft, st.session_state.citations)
+        try:
+            item = GoldenQAItem.model_validate(payload)
+        except Exception as exc:  # pydantic ValidationError
+            st.error(_format_validation_error(exc))
+            return
+        if not item.unanswerable:
+            # Validate against the canonical text, but keep writing the raw
+            # anchor: `dataset validate` is the single producer of resolved
+            # JSON, so the source JSONL diff stays free of offsets.
+            for number, anchor in enumerate(item.citations, start=1):
+                try:
+                    resolve_citation(anchor, documents)
+                except (CitationError, ValueError) as exc:
+                    st.error(f"citation {number}: {exc}")
+                    return
+        try:
+            current = _read_raw_items(dataset_path)
+        except AnnotatorDataError as exc:
+            st.error(str(exc))
+            return
+        # A draft that started as "<new>" must never silently replace an
+        # existing item: the user has to load that item first.
+        origin = st.session_state.get("draft_source", "<new>")
+        allow_replace = origin != "<new>" and item.qa_id == origin
+        if not allow_replace and any(
+            raw.get("qa_id") == item.qa_id for raw in current
+        ):
+            st.error(
+                f"qa_id '{item.qa_id}' already exists in {dataset_path}; load the "
+                "existing item from the dropdown instead of saving a new draft "
+                "over it"
+            )
+            return
+        replaced = False
+        for index, raw in enumerate(current):
+            if raw.get("qa_id") == item.qa_id:
+                current[index] = item.model_dump(mode="json")
+                replaced = True
+                break
+        if not replaced:
+            current.append(item.model_dump(mode="json"))
+        _atomic_write_jsonl(dataset_path, current)
+        st.session_state.flash = (
+            f"{'updated' if replaced else 'added'} {item.qa_id}"
         )
+        st.session_state.draft = _blank_draft(
+            _next_qa_id(current), st.session_state.draft.get("doc_id", doc_ids[0])
+        )
+        st.session_state.citations = [
+            {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
+        ]
+        st.session_state.draft_source = "<new>"
+        st.session_state.draft_baseline = _snapshot()
+        st.session_state.token += 1
+        st.rerun()
+
+    verify_col.button("Verify alignment", key=f"verify_{token}", on_click=_verify)
+    save_col.button(
+        "Save item", key=f"save_{token}", type="primary", on_click=_save
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover - Streamlit entrypoint

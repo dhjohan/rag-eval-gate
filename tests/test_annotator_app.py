@@ -337,8 +337,9 @@ def test_apptest_document_dropdowns_show_names_filter_and_default_empty_citation
     contains = SelectWidgetFilterMode.Value("FILTER_MODE_CONTAINS")
 
     assert doc_sb.options == [f"Synthetic document ({long_id})"]
-    assert cit_sb.options == ["<select document>", f"Synthetic document ({long_id})"]
-    assert cit_sb.index == 0
+    assert cit_sb.options == [f"Synthetic document ({long_id})"]
+    assert cit_sb.index is None
+    assert cit_sb.placeholder == "Search or paste a doc_id…"
     assert doc_sb.proto.filter_mode == contains
     assert cit_sb.proto.filter_mode == contains
     assert doc_sb.format_func(long_id) == f"Synthetic document ({long_id})"
