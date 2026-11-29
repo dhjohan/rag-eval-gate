@@ -316,11 +316,12 @@ def test_apptest_document_cache_is_not_shared_between_app_instances(
     assert doc_options(second) == ["Synthetic document (doc-b)"]
 
 
-def test_apptest_document_dropdowns_show_names_and_fill_width(
+def test_apptest_document_dropdowns_show_names_filter_and_default_empty_citation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Document pickers render `title (doc_id)` and span their container."""
+    """Doc pickers show `title (doc_id)`, filter by pasted ids, and start empty."""
     pytest.importorskip("streamlit")
+    from streamlit.proto.SelectWidgetFilterMode_pb2 import SelectWidgetFilterMode
 
     long_id = "doc-" + "a" * 60
     item = {
@@ -333,8 +334,31 @@ def test_apptest_document_dropdowns_show_names_and_fill_width(
 
     doc_sb = next(sb for sb in at.selectbox if sb.label == "Document")
     cit_sb = next(sb for sb in at.selectbox if sb.label == "doc_id")
+    contains = SelectWidgetFilterMode.Value("FILTER_MODE_CONTAINS")
 
     assert doc_sb.options == [f"Synthetic document ({long_id})"]
-    assert cit_sb.options == [f"Synthetic document ({long_id})"]
+    assert cit_sb.options == ["<select document>", f"Synthetic document ({long_id})"]
+    assert cit_sb.index == 0
+    assert doc_sb.proto.filter_mode == contains
+    assert cit_sb.proto.filter_mode == contains
     assert doc_sb.format_func(long_id) == f"Synthetic document ({long_id})"
     assert cit_sb.format_func(long_id) == f"Synthetic document ({long_id})"
+    assert cit_sb.format_func("") == "<select document>"
+
+
+def test_apptest_answerable_save_requires_a_doc_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new answerable draft cannot save while the citation doc_id is empty."""
+    pytest.importorskip("streamlit")
+
+    at, dataset = _run_app(monkeypatch, tmp_path, "")
+    next(ta for ta in at.text_area if ta.label == "Question").set_value("a question")
+    next(ta for ta in at.text_area if ta.label == "Reference answer").set_value("an answer")
+    at.run()
+
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+
+    assert any("doc_id is empty" in error.value for error in at.error)
+    assert dataset.read_text(encoding="utf-8") == ""

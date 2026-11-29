@@ -189,11 +189,20 @@ def main() -> None:
         st.stop()
         return
 
+    EMPTY_DOC_ID = ""
+
     def _doc_label(doc_id: str) -> str:
         """Show the human-readable title next to the slug in document dropdowns."""
+        if doc_id == EMPTY_DOC_ID:
+            return "<select document>"
         document = documents.get(doc_id)
         title = document.title if document is not None else doc_id
         return f"{title} ({doc_id})"
+
+    # Size document pickers to the longest rendered label so the dropdown can
+    # show the full "Title (doc_id)" text instead of truncating it.
+    _longest_label = max(len(_doc_label(doc_id)) for doc_id in doc_ids)
+    DOC_PICKER_WIDTH = min(1400, max(420, int(_longest_label * 8) + 56))
 
     # Schema-invalid lines stay in the file untouched, but they cannot be
     # edited here: they are excluded from the load dropdown and reported once.
@@ -254,7 +263,7 @@ def main() -> None:
         st.session_state.draft_source = "<new>"
     if "citations" not in st.session_state:
         st.session_state.citations = [
-            {"doc_id": doc_ids[0], "page_num": 1, "evidence_quote": ""}
+            {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
         ]
     if "draft_baseline" not in st.session_state:
         st.session_state.draft_baseline = _snapshot()
@@ -295,7 +304,8 @@ def main() -> None:
             else 0,
             key=f"selected_doc_{token}",
             format_func=_doc_label,
-            width="stretch",
+            width=DOC_PICKER_WIDTH,
+            filter_mode="contains",
         )
         document = documents[selected_doc]
         page_numbers = [page.page_num for page in document.pages]
@@ -357,7 +367,7 @@ def main() -> None:
             }
             loaded_citations = [dict(c) for c in item.get("citations", [])]
             st.session_state.citations = loaded_citations or [
-                {"doc_id": doc_ids[0], "page_num": 1, "evidence_quote": ""}
+                {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
             ]
             st.session_state.draft_source = str(item.get("qa_id", ""))
             st.session_state.draft_baseline = _snapshot()
@@ -408,17 +418,20 @@ def main() -> None:
         if unanswerable:
             st.info("Unanswerable items carry no citations; the citation editor is disabled.")
         else:
+            cit_options = [EMPTY_DOC_ID, *doc_ids]
             for index, citation in enumerate(st.session_state.citations):
                 doc_col, page_col, quote_col, remove_col = st.columns([3, 1, 4, 1])
+                current_doc = citation.get("doc_id", EMPTY_DOC_ID)
                 citation["doc_id"] = doc_col.selectbox(
                     "doc_id",
-                    doc_ids,
-                    index=doc_ids.index(citation.get("doc_id", doc_ids[0]))
-                    if citation.get("doc_id") in doc_ids
+                    cit_options,
+                    index=cit_options.index(current_doc)
+                    if current_doc in cit_options
                     else 0,
                     key=f"cit_doc_{token}_{index}",
                     format_func=_doc_label,
-                    width="stretch",
+                    width=DOC_PICKER_WIDTH,
+                    filter_mode="contains",
                 )
                 citation["page_num"] = int(
                     page_col.number_input(
@@ -443,7 +456,7 @@ def main() -> None:
             if st.button("Add citation", key=f"cit_add_{token}"):
                 st.session_state.citations.append(
                     {
-                        "doc_id": selected_doc,
+                        "doc_id": EMPTY_DOC_ID,
                         "page_num": selected_page,
                         "evidence_quote": "",
                     }
@@ -462,6 +475,9 @@ def main() -> None:
                 st.error("An answerable item needs at least one citation.")
                 return
             for number, citation in enumerate(citations, start=1):
+                if not str(citation.get("doc_id", "")):
+                    st.error(f"citation {number}: select a document (doc_id is empty)")
+                    continue
                 try:
                     anchor = CitationAnchor(
                         doc_id=citation.get("doc_id", ""),
@@ -478,6 +494,12 @@ def main() -> None:
                     )
 
         def _save() -> None:
+            if not unanswerable and any(
+                not str(citation.get("doc_id", ""))
+                for citation in st.session_state.citations
+            ):
+                st.error("Select a document for every citation before saving (doc_id is empty).")
+                return
             payload = _build_payload(st.session_state.draft, st.session_state.citations)
             try:
                 item = GoldenQAItem.model_validate(payload)
@@ -528,7 +550,7 @@ def main() -> None:
                 _next_qa_id(current), st.session_state.draft.get("doc_id", doc_ids[0])
             )
             st.session_state.citations = [
-                {"doc_id": doc_ids[0], "page_num": 1, "evidence_quote": ""}
+                {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
             ]
             st.session_state.draft_source = "<new>"
             st.session_state.draft_baseline = _snapshot()
