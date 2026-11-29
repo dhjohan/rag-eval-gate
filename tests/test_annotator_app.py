@@ -312,5 +312,29 @@ def test_apptest_document_cache_is_not_shared_between_app_instances(
     def doc_options(at: Any) -> list[str]:
         return next(sb for sb in at.selectbox if sb.label == "Document").options
 
-    assert doc_options(first) == ["doc-a"]
-    assert doc_options(second) == ["doc-b"]
+    assert doc_options(first) == ["Synthetic document (doc-a)"]
+    assert doc_options(second) == ["Synthetic document (doc-b)"]
+
+
+def test_apptest_document_dropdowns_show_names_and_fill_width(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Document pickers render `title (doc_id)` and span their container."""
+    pytest.importorskip("streamlit")
+
+    long_id = "doc-" + "a" * 60
+    item = {
+        **_valid_item(),
+        "category": "single_fact",
+        "unanswerable": False,
+        "citations": [{"doc_id": long_id, "page_num": 1, "evidence_quote": PAGE_TEXT}],
+    }
+    at, _ = _run_app(monkeypatch, tmp_path, json.dumps(item) + "\n", doc_id=long_id)
+
+    doc_sb = next(sb for sb in at.selectbox if sb.label == "Document")
+    cit_sb = next(sb for sb in at.selectbox if sb.label == "doc_id")
+
+    assert doc_sb.options == [f"Synthetic document ({long_id})"]
+    assert cit_sb.options == [f"Synthetic document ({long_id})"]
+    assert doc_sb.format_func(long_id) == f"Synthetic document ({long_id})"
+    assert cit_sb.format_func(long_id) == f"Synthetic document ({long_id})"

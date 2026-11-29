@@ -189,6 +189,12 @@ def main() -> None:
         st.stop()
         return
 
+    def _doc_label(doc_id: str) -> str:
+        """Show the human-readable title next to the slug in document dropdowns."""
+        document = documents.get(doc_id)
+        title = document.title if document is not None else doc_id
+        return f"{title} ({doc_id})"
+
     # Schema-invalid lines stay in the file untouched, but they cannot be
     # edited here: they are excluded from the load dropdown and reported once.
     loadable: dict[str, dict[str, Any]] = {}
@@ -288,6 +294,8 @@ def main() -> None:
             if draft.get("doc_id") in doc_ids
             else 0,
             key=f"selected_doc_{token}",
+            format_func=_doc_label,
+            width="stretch",
         )
         document = documents[selected_doc]
         page_numbers = [page.page_num for page in document.pages]
@@ -401,7 +409,7 @@ def main() -> None:
             st.info("Unanswerable items carry no citations; the citation editor is disabled.")
         else:
             for index, citation in enumerate(st.session_state.citations):
-                doc_col, page_col, quote_col, remove_col = st.columns([2, 1, 5, 1])
+                doc_col, page_col, quote_col, remove_col = st.columns([3, 1, 4, 1])
                 citation["doc_id"] = doc_col.selectbox(
                     "doc_id",
                     doc_ids,
@@ -409,6 +417,8 @@ def main() -> None:
                     if citation.get("doc_id") in doc_ids
                     else 0,
                     key=f"cit_doc_{token}_{index}",
+                    format_func=_doc_label,
+                    width="stretch",
                 )
                 citation["page_num"] = int(
                     page_col.number_input(
