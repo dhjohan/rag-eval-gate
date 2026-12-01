@@ -172,6 +172,33 @@ def test_build_payload_copies_citations_for_answerable_items() -> None:
     assert payload["citations"][0] is not citations[0]
 
 
+def test_build_payload_cleans_json_escaped_citation_quotes() -> None:
+    module = _module()
+    draft = {
+        "qa_id": "qa_001",
+        "question": "q",
+        "reference_answer": "a",
+        "category": "single_fact",
+        "difficulty": "easy",
+        "notes": "",
+    }
+    citations = [
+        {
+            "doc_id": "synthetic-doc",
+            "page_num": 1,
+            "evidence_quote": 'defines \\"establish\\" to mean \\"implement.\\"',
+        }
+    ]
+
+    payload = module._build_payload(draft, citations)
+
+    assert payload["citations"][0]["evidence_quote"] == (
+        'defines "establish" to mean "implement."'
+    )
+    # The widget/session citation is not mutated in place.
+    assert citations[0]["evidence_quote"] == 'defines \\"establish\\" to mean \\"implement.\\"'
+
+
 def test_build_payload_drops_citations_for_unanswerable_items() -> None:
     module = _module()
     draft = {
@@ -312,5 +339,54 @@ def test_apptest_document_cache_is_not_shared_between_app_instances(
     def doc_options(at: Any) -> list[str]:
         return next(sb for sb in at.selectbox if sb.label == "Document").options
 
-    assert doc_options(first) == ["doc-a"]
-    assert doc_options(second) == ["doc-b"]
+    assert doc_options(first) == ["Synthetic document (doc-a)"]
+    assert doc_options(second) == ["Synthetic document (doc-b)"]
+
+
+def test_apptest_document_dropdowns_show_names_filter_and_default_empty_citation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Doc pickers show `title (doc_id)`, filter by pasted ids, and start empty."""
+    pytest.importorskip("streamlit")
+    from streamlit.proto.SelectWidgetFilterMode_pb2 import SelectWidgetFilterMode
+
+    long_id = "doc-" + "a" * 60
+    item = {
+        **_valid_item(),
+        "category": "single_fact",
+        "unanswerable": False,
+        "citations": [{"doc_id": long_id, "page_num": 1, "evidence_quote": PAGE_TEXT}],
+    }
+    at, _ = _run_app(monkeypatch, tmp_path, json.dumps(item) + "\n", doc_id=long_id)
+
+    doc_sb = next(sb for sb in at.selectbox if sb.label == "Document")
+    cit_sb = next(sb for sb in at.selectbox if sb.label == "doc_id")
+    contains = SelectWidgetFilterMode.Value("FILTER_MODE_CONTAINS")
+
+    assert doc_sb.options == [f"Synthetic document ({long_id})"]
+    assert cit_sb.options == [f"Synthetic document ({long_id})"]
+    assert cit_sb.index is None
+    assert cit_sb.placeholder == "Search or paste a doc_id…"
+    assert doc_sb.proto.filter_mode == contains
+    assert cit_sb.proto.filter_mode == contains
+    assert doc_sb.format_func(long_id) == f"Synthetic document ({long_id})"
+    assert cit_sb.format_func(long_id) == f"Synthetic document ({long_id})"
+    assert cit_sb.format_func("") == "<select document>"
+
+
+def test_apptest_answerable_save_requires_a_doc_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new answerable draft cannot save while the citation doc_id is empty."""
+    pytest.importorskip("streamlit")
+
+    at, dataset = _run_app(monkeypatch, tmp_path, "")
+    next(ta for ta in at.text_area if ta.label == "Question").set_value("a question")
+    next(ta for ta in at.text_area if ta.label == "Reference answer").set_value("an answer")
+    at.run()
+
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+
+    assert any("doc_id is empty" in error.value for error in at.error)
+    assert dataset.read_text(encoding="utf-8") == ""
