@@ -1899,7 +1899,7 @@ requires-dist = [
     { name = "pymupdf", specifier = ">=1.24,<2" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "rich", specifier = ">=15.0.0" },
-    { name = "streamlit", marker = "extra == 'ui'", specifier = ">=1.38" },
+    { name = "streamlit", marker = "extra == 'ui'", specifier = ">=1.67.0" },
     { name = "tenacity", specifier = ">=9.1.4" },
     { name = "tiktoken", specifier = ">=0.14.0" },
     { name = "typer", specifier = ">=0.29.2" },
