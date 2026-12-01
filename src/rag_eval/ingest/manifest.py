@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from collections.abc import Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -30,6 +28,9 @@ from pydantic import (
     model_validator,
 )
 
+from rag_eval.atomic import atomic_write_text
+from rag_eval.identifiers import normalize_doc_id, normalize_sha256
+
 DEFAULT_CORPUS_CONFIG_PATH = Path("configs/corpus.yaml")
 DEFAULT_RAW_DIR = Path("data/raw")
 DEFAULT_MANIFEST_FILENAME = "manifest.json"
@@ -37,9 +38,6 @@ DEFAULT_CATEGORY = "fda_digital_health"
 
 PDF_MAGIC = b"%PDF-"
 MIN_PDF_BYTES = 1024
-
-DOC_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 DocStatus = Literal["downloaded", "local_verified", "failed"]
 
@@ -108,12 +106,7 @@ class CorpusDocument(BaseModel):
     @field_validator("doc_id")
     @classmethod
     def _valid_slug(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not DOC_ID_PATTERN.match(cleaned):
-            raise ValueError(
-                "doc_id must be a lowercase slug such as 'fda-ai-ml-action-plan'"
-            )
-        return cleaned
+        return normalize_doc_id(value)
 
     @field_validator("title", "category")
     @classmethod
@@ -155,10 +148,7 @@ class CorpusDocument(BaseModel):
     def _valid_sha256(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        cleaned = value.strip().lower()
-        if not SHA256_PATTERN.match(cleaned):
-            raise ValueError("expected_sha256 must be 64 hexadecimal characters")
-        return cleaned
+        return normalize_sha256(value, field="expected_sha256")
 
     @model_validator(mode="after")
     def _has_a_source(self) -> CorpusDocument:
@@ -291,16 +281,7 @@ def render_corpus_yaml(documents: Sequence[CorpusDocument]) -> str:
 
 def write_corpus_config(path: str | Path, documents: Sequence[CorpusDocument]) -> Path:
     """Atomically rewrite ``corpus.yaml`` with the canonical header."""
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f"{target.name}.tmp")
-    try:
-        tmp.write_text(render_corpus_yaml(documents), encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-    return target
+    return atomic_write_text(path, render_corpus_yaml(documents))
 
 
 def slugify(text: str) -> str:
@@ -364,25 +345,15 @@ def write_manifest(
 ) -> Path:
     """Atomically write the run manifest, including failed documents."""
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "raw_dir": str(raw_dir if raw_dir is not None else target.parent),
         "documents": [entry.model_dump(mode="json") for entry in entries],
     }
-    tmp = target.with_name(f"{target.name}.tmp")
-    try:
-        tmp.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        os.replace(tmp, target)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-    return target
+    return atomic_write_text(
+        target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    )
 
 
 def scan_local_pdfs(raw_dir: str | Path, config_path: str | Path) -> ScanResult:

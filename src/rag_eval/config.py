@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -295,6 +295,19 @@ def resolve_api_key(
         if isinstance(fallback, str) and fallback.strip():
             return fallback.strip()
     return None
+
+
+def make_api_key_resolver(
+    settings: Settings | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> Callable[[str], str | None]:
+    """Bind ``settings``/``environ`` into an ``api_key_resolver`` callback."""
+
+    def resolve(env_name: str) -> str | None:
+        return resolve_api_key(env_name, settings, environ=environ)
+
+    return resolve
 
 
 def _expand_provider_map(block: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:

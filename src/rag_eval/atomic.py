@@ -1,0 +1,70 @@
+"""Atomic same-directory file replacement helpers.
+
+A fixed ``<name>.tmp`` path is unsafe when two processes write the same target
+concurrently: one writer can clobber the other's partial file.  These helpers
+use ``tempfile.mkstemp`` for a unique sibling and publish with ``os.replace``,
+so readers only ever see the previous complete file or the new complete file.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+
+
+def unique_temp_path(target: str | Path) -> Path:
+    """Create and close a unique temp file beside ``target``.
+
+    The caller owns the returned path and must either pass it to
+    ``os.replace`` or unlink it.
+    """
+    path = Path(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f"{path.name}.", suffix=".tmp"
+    )
+    os.close(fd)
+    return Path(tmp_name)
+
+
+@contextmanager
+def atomic_temp_path(target: str | Path) -> Iterator[Path]:
+    """Yield a unique temp path and publish it to ``target`` on success."""
+    path = Path(target)
+    tmp = unique_temp_path(path)
+    try:
+        yield tmp
+        os.replace(tmp, path)
+    finally:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
+def atomic_write_text(
+    target: str | Path,
+    text: str,
+    *,
+    encoding: str = "utf-8",
+    newline: str | None = "\n",
+) -> Path:
+    """Atomically replace ``target`` with ``text``."""
+    path = Path(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f"{path.name}.", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline=newline) as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    finally:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+    return path
+
+
+__all__ = ["atomic_temp_path", "atomic_write_text", "unique_temp_path"]

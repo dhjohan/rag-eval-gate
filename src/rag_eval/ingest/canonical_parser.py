@@ -22,16 +22,15 @@ and the tokenizer is injectable.
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import pdfplumber
 import pymupdf as fitz
 
+from rag_eval.atomic import atomic_write_text
 from rag_eval.ingest.models import CanonicalDocument, CanonicalPage
 
 TokenCounter = Callable[[str], int]
@@ -168,21 +167,11 @@ def parse_pdf(
 
 def write_canonical_document(document: CanonicalDocument, out_dir: str | Path) -> Path:
     """Write ``document`` to ``{out_dir}/{doc_id}.json`` atomically."""
-    directory = Path(out_dir)
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"{document.doc_id}.json"
-    tmp = target.with_name(f"{target.name}.tmp")
-    try:
-        tmp.write_text(
-            json.dumps(document.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        os.replace(tmp, target)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-    return target
+    target = Path(out_dir) / f"{document.doc_id}.json"
+    return atomic_write_text(
+        target,
+        json.dumps(document.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+    )
 
 
 # -- coordinate alignment ---------------------------------------------------

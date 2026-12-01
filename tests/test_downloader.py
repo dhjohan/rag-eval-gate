@@ -205,7 +205,7 @@ def test_write_corpus_config_cleans_up_tmp_on_failure(
 ) -> None:
     config = tmp_path / "corpus.yaml"
     monkeypatch.setattr(
-        "rag_eval.ingest.manifest.os.replace",
+        "rag_eval.atomic.os.replace",
         lambda src, dst: (_ for _ in ()).throw(OSError("disk full")),
     )
 
@@ -220,7 +220,7 @@ def test_write_manifest_cleans_up_tmp_on_failure(
 ) -> None:
     manifest = tmp_path / "manifest.json"
     monkeypatch.setattr(
-        "rag_eval.ingest.manifest.os.replace",
+        "rag_eval.atomic.os.replace",
         lambda src, dst: (_ for _ in ()).throw(OSError("disk full")),
     )
 

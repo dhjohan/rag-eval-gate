@@ -21,7 +21,12 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from rag_eval.cache.sqlite_cache import SqliteCache, canonical_json, sha256_text
-from rag_eval.config import LLMConfig, LLMProviderConfig, Settings, resolve_api_key
+from rag_eval.config import (
+    LLMConfig,
+    LLMProviderConfig,
+    Settings,
+    make_api_key_resolver,
+)
 from rag_eval.providers.rate_limit import ProviderLimiter, compute_backoff, parse_retry_after
 
 Message = Mapping[str, Any]
@@ -84,7 +89,7 @@ class LLMRouter:
     ) -> None:
         self._config = config
         self._cache = cache
-        self._resolve_key = api_key_resolver or (lambda name: resolve_api_key(name))
+        self._resolve_key = api_key_resolver or make_api_key_resolver()
         self._clock = clock
         self._sleep = sleep
         self._rng = rng or random.Random(0)
@@ -115,7 +120,7 @@ class LLMRouter:
         return cls(
             config,
             cache,
-            api_key_resolver=lambda name: resolve_api_key(name, settings),
+            api_key_resolver=make_api_key_resolver(settings),
             **kwargs,
         )
 

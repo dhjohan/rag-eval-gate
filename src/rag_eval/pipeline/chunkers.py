@@ -17,7 +17,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from rag_eval.ingest.models import CanonicalDocument
-from rag_eval.pipeline.models import Chunk, ChunkConfig
+from rag_eval.pipeline.models import Chunk, ChunkConfig, Strategy
 from rag_eval.pipeline.tokenizer import Tokenizer, default_tokenizer
 
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -332,9 +332,8 @@ def _context_prefix(document: CanonicalDocument, section_path: str) -> str:
 
 def _emit(
     document: CanonicalDocument,
-    config: ChunkConfig,
     tokenizer: Tokenizer,
-    strategy: str,
+    strategy: Strategy,
     spans: Iterable[_Span],
     *,
     contextual: bool,
@@ -354,7 +353,7 @@ def _emit(
             Chunk(
                 chunk_id=f"{document.doc_id}:{index:04d}",
                 doc_id=document.doc_id,
-                chunk_strategy=strategy,  # type: ignore[arg-type]
+                chunk_strategy=strategy,
                 chunk_index=index,
                 start_char=span.start,
                 end_char=span.end,
@@ -378,7 +377,7 @@ def chunk_fixed_token(
         _Span(start, end, "")
         for start, end in _token_windows(spans, config.max_tokens, config.overlap_tokens)
     ]
-    return _emit(document, config, tokenizer, "fixed_token", windows, contextual=False)
+    return _emit(document, tokenizer, "fixed_token", windows, contextual=False)
 
 
 def chunk_structure_aware(
@@ -387,7 +386,6 @@ def chunk_structure_aware(
     """C2: pack headings, paragraphs, and tables by structural boundaries."""
     return _emit(
         document,
-        config,
         tokenizer,
         "structure_aware",
         _structure_spans(document, config, tokenizer),
@@ -413,7 +411,6 @@ def chunk_contextual_heading(
     table_cap = max(1, config.hard_max_table_tokens - prefix_tokens - 1)
     return _emit(
         document,
-        config,
         tokenizer,
         "contextual_heading",
         _structure_spans(
