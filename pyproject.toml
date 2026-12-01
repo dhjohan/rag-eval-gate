@@ -24,7 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 # Local annotation workbench only. Kept out of the core runtime so CI stays
 # fast and minimal; install with `uv sync --extra ui`.
-ui = ["streamlit>=1.38"]
+ui = ["streamlit>=1.67.0"]
 
 [project.scripts]
 rag-eval = "rag_eval.cli:main"
