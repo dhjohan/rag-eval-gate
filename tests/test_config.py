@@ -10,6 +10,7 @@ from rag_eval.config import (
     LLMConfig,
     expand_env,
     load_providers_config,
+    make_api_key_resolver,
 )
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "providers.yaml"
@@ -151,3 +152,10 @@ def test_malformed_yaml_raises_config_error(tmp_path: Path) -> None:
     path = _write(tmp_path, "llm: [unclosed\n")
     with pytest.raises(ConfigError, match="invalid YAML"):
         load_providers_config(path, env={})
+
+
+def test_make_api_key_resolver_binds_environment() -> None:
+    resolver = make_api_key_resolver(environ={"MY_KEY": "  secret  "})
+
+    assert resolver("MY_KEY") == "secret"
+    assert resolver("MISSING_KEY") is None

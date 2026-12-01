@@ -14,16 +14,14 @@ exactly the same logic as ``rag-eval dataset validate``.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections import Counter
 from collections.abc import Sequence
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from rag_eval.atomic import atomic_write_text
 from rag_eval.evals.dataset import (
     CATEGORY_VALUES,
     DIFFICULTY_VALUES,
@@ -34,6 +32,7 @@ from rag_eval.evals.dataset_validator import (
     CitationError,
     DatasetError,
     clean_evidence_quote,
+    format_validation_error,
     load_documents,
     resolve_citation,
 )
@@ -81,17 +80,8 @@ def _read_raw_items(path: Path) -> list[dict[str, Any]]:
 
 def _atomic_write_jsonl(path: Path, items: Sequence[dict[str, Any]]) -> None:
     """Write JSONL atomically via a unique same-directory temp file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            for item in items:
-                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
+    text = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
+    atomic_write_text(path, text)
 
 
 def _next_qa_id(items: Sequence[dict[str, Any]]) -> str:
@@ -140,18 +130,6 @@ def _build_payload(draft: dict[str, Any], citations: Sequence[dict[str, Any]]) -
         "citations": payload_citations,
         "notes": draft.get("notes", ""),
     }
-
-
-def _format_validation_error(exc: Exception) -> str:
-    errors = getattr(exc, "errors", None)
-    if callable(errors):
-        parts: list[str] = []
-        for error in errors():
-            location = ".".join(str(part) for part in error.get("loc", ()))
-            message = error.get("msg", "invalid value")
-            parts.append(f"{location}: {message}" if location else message)
-        return "; ".join(parts)
-    return str(exc)
 
 
 def main() -> None:
@@ -256,7 +234,7 @@ def main() -> None:
             label = qa_id if isinstance(qa_id, str) else repr(qa_id)
             st.warning(
                 f"line {line_number} (qa_id={label!r}) is not a valid golden QA item: "
-                f"{_format_validation_error(exc)}; kept as-is but excluded from the "
+                f"{format_validation_error(exc)}; kept as-is but excluded from the "
                 "load list"
             )
             continue
@@ -551,7 +529,7 @@ def main() -> None:
         try:
             item = GoldenQAItem.model_validate(payload)
         except Exception as exc:  # pydantic ValidationError
-            st.error(_format_validation_error(exc))
+            st.error(format_validation_error(exc))
             return
         if not item.unanswerable:
             # Validate against the canonical text, but keep writing the raw

@@ -31,6 +31,14 @@ class Tokenizer(Protocol):
         ...
 
 
+class _TiktokenEncoding(Protocol):
+    """The slice of tiktoken's ``Encoding`` this module actually uses."""
+
+    def encode_ordinary(self, text: str) -> list[int]: ...
+
+    def decode_tokens_bytes(self, tokens: list[int]) -> list[bytes]: ...
+
+
 class TiktokenTokenizer:
     """Lazy ``cl100k_base`` tokenizer with byte-to-character offset mapping.
 
@@ -40,12 +48,15 @@ class TiktokenTokenizer:
     """
 
     def __init__(
-        self, encoding_name: str = "cl100k_base", *, encoding: object | None = None
+        self,
+        encoding_name: str = "cl100k_base",
+        *,
+        encoding: _TiktokenEncoding | None = None,
     ) -> None:
         self._encoding_name = encoding_name
-        self._encoding: object | None = encoding
+        self._encoding: _TiktokenEncoding | None = encoding
 
-    def _get_encoding(self) -> object:
+    def _get_encoding(self) -> _TiktokenEncoding:
         if self._encoding is None:
             import tiktoken
 
@@ -56,13 +67,13 @@ class TiktokenTokenizer:
         if not text:
             return 0
         encoding = self._get_encoding()
-        return len(encoding.encode_ordinary(text))  # type: ignore[attr-defined]
+        return len(encoding.encode_ordinary(text))
 
     def token_char_spans(self, text: str) -> list[tuple[int, int]]:
         if not text:
             return []
         encoding = self._get_encoding()
-        tokens = encoding.encode_ordinary(text)  # type: ignore[attr-defined]
+        tokens = encoding.encode_ordinary(text)
         if not tokens:
             return []
 
@@ -77,7 +88,7 @@ class TiktokenTokenizer:
         )
         boundaries.append(len(data))
 
-        token_bytes = encoding.decode_tokens_bytes(tokens)  # type: ignore[attr-defined]
+        token_bytes = encoding.decode_tokens_bytes(tokens)
         spans: list[tuple[int, int]] = []
         cursor = 0
         for chunk in token_bytes:

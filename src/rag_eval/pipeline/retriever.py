@@ -24,7 +24,7 @@ from rag_eval.config import (
     Settings,
     build_env,
     load_providers_config,
-    resolve_api_key,
+    make_api_key_resolver,
 )
 from rag_eval.pipeline.index import IndexBuildError, read_manifest
 from rag_eval.pipeline.models import ChunkConfig, IndexManifest
@@ -285,9 +285,7 @@ class HybridRetriever:
             client = EmbeddingClient(
                 single,
                 cache,
-                api_key_resolver=lambda env_name: resolve_api_key(
-                    env_name, settings, environ=env
-                ),
+                api_key_resolver=make_api_key_resolver(settings, environ=env),
             )
             self._embed_cache = cache
             self._embed_client = client
@@ -313,9 +311,7 @@ class HybridRetriever:
         providers = load_providers_config(self._providers_config_path, env=env)
         self._reranker = Reranker(
             providers.rerank,
-            api_key_resolver=lambda env_name: resolve_api_key(
-                env_name, settings, environ=env
-            ),
+            api_key_resolver=make_api_key_resolver(settings, environ=env),
         )
         self._owns_reranker = True
         return self._reranker
