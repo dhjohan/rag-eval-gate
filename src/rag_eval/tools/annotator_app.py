@@ -289,6 +289,27 @@ def main() -> None:
     token = st.session_state.token
     draft: dict[str, Any] = st.session_state.draft
 
+    # "Verify alignment" sets this flag in its on_click callback; the rerun
+    # then scrolls the browser back to the top so the result is visible.
+    # st.html injects via innerHTML, where <script> never runs but an
+    # <img onerror> handler does. The nonce changes the payload on every
+    # verify so the handler re-fires, and the retries beat Streamlit's
+    # post-rerun scroll restoration.
+    if st.session_state.get("scroll_to_top"):
+        del st.session_state["scroll_to_top"]
+        nonce = st.session_state.get("scroll_nonce", 0) + 1
+        st.session_state.scroll_nonce = nonce
+        st.components.v1.html(
+            f"<script>/* {nonce} */"
+            "parent.__scrollTest = (parent.__scrollTest || 0) + 1;"
+            "const go=()=>{parent.window.scrollTo(0,0);"
+            "const m=parent.document.querySelector('[data-testid=stMain]');"
+            "if(m){m.scrollTop=0;}};"
+            "go();setTimeout(go,300);setTimeout(go,1000);setTimeout(go,2500);"
+            "</script>",
+            height=0,
+        )
+
     # -- sidebar progress ---------------------------------------------------
     counts: Counter[str] = Counter(
         str(item["category"])
@@ -492,6 +513,7 @@ def main() -> None:
     verify_col, save_col = st.columns(2)
 
     def _verify() -> None:
+        st.session_state.scroll_to_top = True
         if unanswerable:
             st.success("Unanswerable item: no citations required.")
             return
