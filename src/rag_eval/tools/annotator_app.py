@@ -132,6 +132,38 @@ def _build_payload(draft: dict[str, Any], citations: Sequence[dict[str, Any]]) -
     }
 
 
+def _scroll_to_top_script(nonce: int) -> str:
+    """Iframe payload that scrolls the app back to the top after Verify.
+
+    The nonce changes the payload on every click so the iframe reloads and
+    the script re-runs. Delayed retries beat Streamlit's post-rerun scroll
+    restoration, but they stop as soon as the user scrolls or types on their
+    own: wheel/touchmove/keydown only fire on real input, never on a
+    programmatic ``scrollTo``, so the page never yanks the user back to the
+    top after they started reading. The listeners are removed once the
+    retry window has passed.
+    """
+    return (
+        f"<script>/* {nonce} */"
+        "let scrolled=false;"
+        "const mark=()=>{scrolled=true;};"
+        "parent.window.addEventListener('wheel',mark,{passive:true});"
+        "parent.window.addEventListener('touchmove',mark,{passive:true});"
+        "parent.window.addEventListener('keydown',mark);"
+        "const go=()=>{if(scrolled){return;}"
+        "parent.window.scrollTo(0,0);"
+        "const m=parent.document.querySelector('[data-testid=stMain]');"
+        "if(m){m.scrollTop=0;}};"
+        "go();setTimeout(go,300);setTimeout(go,1000);setTimeout(go,2500);"
+        "setTimeout(()=>{"
+        "parent.window.removeEventListener('wheel',mark);"
+        "parent.window.removeEventListener('touchmove',mark);"
+        "parent.window.removeEventListener('keydown',mark);"
+        "},3000);"
+        "</script>"
+    )
+
+
 def main() -> None:
     import streamlit as st
 
@@ -291,24 +323,11 @@ def main() -> None:
 
     # "Verify alignment" sets this flag in its on_click callback; the rerun
     # then scrolls the browser back to the top so the result is visible.
-    # st.html injects via innerHTML, where <script> never runs but an
-    # <img onerror> handler does. The nonce changes the payload on every
-    # verify so the handler re-fires, and the retries beat Streamlit's
-    # post-rerun scroll restoration.
     if st.session_state.get("scroll_to_top"):
         del st.session_state["scroll_to_top"]
         nonce = st.session_state.get("scroll_nonce", 0) + 1
         st.session_state.scroll_nonce = nonce
-        st.components.v1.html(
-            f"<script>/* {nonce} */"
-            "parent.__scrollTest = (parent.__scrollTest || 0) + 1;"
-            "const go=()=>{parent.window.scrollTo(0,0);"
-            "const m=parent.document.querySelector('[data-testid=stMain]');"
-            "if(m){m.scrollTop=0;}};"
-            "go();setTimeout(go,300);setTimeout(go,1000);setTimeout(go,2500);"
-            "</script>",
-            height=0,
-        )
+        st.components.v1.html(_scroll_to_top_script(nonce), height=0)
 
     # -- sidebar progress ---------------------------------------------------
     counts: Counter[str] = Counter(
