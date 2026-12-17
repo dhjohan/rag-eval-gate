@@ -390,3 +390,45 @@ def test_apptest_answerable_save_requires_a_doc_id(
 
     assert any("doc_id is empty" in error.value for error in at.error)
     assert dataset.read_text(encoding="utf-8") == ""
+
+
+def test_apptest_verify_alignment_consumes_scroll_to_top_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clicking Verify alignment requests a scroll-to-top and consumes the flag."""
+    pytest.importorskip("streamlit")
+
+    at, _ = _run_app(monkeypatch, tmp_path, json.dumps(_valid_item()) + "\n")
+    assert "scroll_to_top" not in at.session_state
+
+    verify = next(button for button in at.button if button.label == "Verify alignment")
+    verify.click().run()
+
+    assert not at.exception
+    # The flag was set by the on_click callback and consumed during the rerun.
+    assert "scroll_to_top" not in at.session_state
+    # The fresh draft is answerable with an empty citation doc_id, so verify
+    # reports that error (and still requested the scroll).
+    assert any("doc_id is empty" in error.value for error in at.error)
+
+
+def test_scroll_to_top_script_gates_retries_on_user_input() -> None:
+    """The verify script retries only until the user scrolls or types.
+
+    wheel/touchmove/keydown fire on real user input but never on a
+    programmatic scrollTo, so once the user starts scrolling the pending
+    retries become no-ops instead of yanking the page back to the top.
+    """
+    js = _module()._scroll_to_top_script(7)
+
+    assert js.startswith("<script>/* 7 */")
+    assert js.endswith("</script>")
+    assert "addEventListener('wheel',mark" in js
+    assert "addEventListener('touchmove',mark" in js
+    assert "addEventListener('keydown',mark" in js
+    assert "if(scrolled){return;}" in js
+    assert "setTimeout(go,2500)" in js
+    # Listeners are cleaned up after the retry window so repeated verifies
+    # do not stack handlers.
+    assert "removeEventListener('wheel',mark)" in js
+    assert "},3000);" in js

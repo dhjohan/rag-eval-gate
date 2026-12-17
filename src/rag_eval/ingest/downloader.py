@@ -20,11 +20,17 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import httpx
-from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential_jitter
+from tenacity import (
+    RetryCallState,
+    Retrying,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
 
+from rag_eval.atomic import unique_temp_path
 from rag_eval.ingest.manifest import (
     DEFAULT_CORPUS_CONFIG_PATH,
     DEFAULT_MANIFEST_FILENAME,
@@ -117,7 +123,7 @@ class PdfDownloader:
         transport: httpx.BaseTransport | None = None,
         timeout_s: float = 60.0,
         max_attempts: int = 3,
-        wait: Callable[[Any], float] | None = None,
+        wait: Callable[[RetryCallState], float] | None = None,
     ) -> None:
         self.raw_dir = Path(raw_dir)
         self._client = client
@@ -268,8 +274,7 @@ class PdfDownloader:
         *,
         expected_sha256: str | None,
     ) -> tuple[str, int]:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f"{target.name}.tmp")
+        tmp = unique_temp_path(target)
         retrying = Retrying(
             retry=retry_if_exception_type((RetryableStatusError, httpx.TimeoutException)),
             wait=self._wait,
@@ -380,7 +385,7 @@ def download_corpus(
     transport: httpx.BaseTransport | None = None,
     timeout_s: float = 60.0,
     max_attempts: int = 3,
-    wait: Callable[[Any], float] | None = None,
+    wait: Callable[[RetryCallState], float] | None = None,
     manifest_path: str | Path | None = None,
 ) -> DownloadSummary:
     """Verify local PDFs, fetch missing ones, and always write the manifest."""

@@ -10,12 +10,12 @@ and overlap-free with the parser's ``'\n\n'`` page separator.
 
 from __future__ import annotations
 
-import re
+import json
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-DOC_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+from rag_eval.identifiers import normalize_doc_id, normalize_sha256
 
 
 class CanonicalPage(BaseModel):
@@ -55,18 +55,12 @@ class CanonicalDocument(BaseModel):
     @field_validator("doc_id")
     @classmethod
     def _valid_doc_id(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not DOC_ID_PATTERN.match(cleaned):
-            raise ValueError("doc_id must be a lowercase slug such as 'fda-ai-ml-action-plan'")
-        return cleaned
+        return normalize_doc_id(value)
 
     @field_validator("sha256")
     @classmethod
     def _valid_sha256(cls, value: str) -> str:
-        cleaned = value.strip().lower()
-        if not SHA256_PATTERN.match(cleaned):
-            raise ValueError("sha256 must be 64 hexadecimal characters")
-        return cleaned
+        return normalize_sha256(value)
 
     @model_validator(mode="after")
     def _invariants(self) -> CanonicalDocument:
@@ -125,4 +119,10 @@ class CanonicalDocument(BaseModel):
         return self
 
 
-__all__ = ["CanonicalDocument", "CanonicalPage"]
+def load_canonical_document(path: str | Path) -> CanonicalDocument:
+    """Parse one canonical JSON file, raising ``ValueError``/``OSError``."""
+    target = Path(path)
+    return CanonicalDocument.model_validate(json.loads(target.read_text(encoding="utf-8")))
+
+
+__all__ = ["CanonicalDocument", "CanonicalPage", "load_canonical_document"]

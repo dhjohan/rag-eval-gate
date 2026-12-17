@@ -23,23 +23,21 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
-import os
 import random
 import re
-import tempfile
 from collections.abc import Sequence
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from rag_eval.atomic import atomic_write_text
 from rag_eval.evals.dataset import (
     CATEGORY_VALUES,
     CitationAnchor,
     GoldenQAItem,
 )
-from rag_eval.ingest.models import CanonicalDocument
+from rag_eval.ingest.models import CanonicalDocument, load_canonical_document
 
 DEFAULT_SMOKE_SIZE = 15
 DEFAULT_SEED = 42
@@ -84,11 +82,16 @@ class ValidateResult:
 # -- loading ----------------------------------------------------------------
 
 
-def _format_validation_error(exc: ValidationError) -> str:
+def format_validation_error(exc: Exception) -> str:
+    """Render Pydantic-style validation errors, falling back to ``str(exc)``."""
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return str(exc)
     parts: list[str] = []
-    for error in exc.errors():
-        location = ".".join(str(part) for part in error["loc"])
-        parts.append(f"{location}: {error['msg']}" if location else str(error["msg"]))
+    for error in errors():
+        location = ".".join(str(part) for part in error.get("loc", ()))
+        message = error.get("msg", "invalid value")
+        parts.append(f"{location}: {message}" if location else message)
     return "; ".join(parts)
 
 
@@ -121,7 +124,7 @@ def load_golden_qa(path: str | Path) -> tuple[list[LoadedItem], list[DatasetProb
         try:
             item = GoldenQAItem.model_validate(data)
         except ValidationError as exc:
-            problems.append(DatasetProblem(line_number, qa_id, _format_validation_error(exc)))
+            problems.append(DatasetProblem(line_number, qa_id, format_validation_error(exc)))
             continue
         if item.qa_id in seen_ids:
             problems.append(
@@ -152,9 +155,7 @@ def load_documents(docs_dir: str | Path) -> dict[str, CanonicalDocument]:
     sources: dict[str, str] = {}
     for path in sorted(directory.glob("*.json")):
         try:
-            document = CanonicalDocument.model_validate(
-                json.loads(path.read_text(encoding="utf-8"))
-            )
+            document = load_canonical_document(path)
         except (ValueError, TypeError) as exc:
             raise DatasetError(f"invalid canonical document {path.name}: {exc}") from exc
         previous = sources.get(document.doc_id)
@@ -604,26 +605,10 @@ def build_smoke_split(
 # -- writing ----------------------------------------------------------------
 
 
-def _atomic_write_text(target: Path, text: str) -> None:
-    """Write ``text`` to ``target`` atomically via a unique same-directory temp file."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=target.parent, prefix=f"{target.name}.", suffix=".tmp"
-    )
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.replace(tmp, target)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-
-
 def write_resolved(path: str | Path, resolved: Sequence[GoldenQAItem]) -> Path:
     target = Path(path)
     payload = [item.model_dump(mode="json") for item in resolved]
-    _atomic_write_text(target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    atomic_write_text(target, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     return target
 
 
@@ -632,7 +617,7 @@ def write_smoke(
 ) -> Path:
     target = Path(path)
     payload = {"seed": seed, "count": len(smoke_ids), "qa_ids": list(smoke_ids)}
-    _atomic_write_text(target, json.dumps(payload, indent=2) + "\n")
+    atomic_write_text(target, json.dumps(payload, indent=2) + "\n")
     return target
 
 
@@ -648,8 +633,10 @@ __all__ = [
     "LoadedItem",
     "ValidateResult",
     "build_smoke_split",
+    "clean_evidence_quote",
     "coverage_problems",
     "dataset_statistics",
+    "format_validation_error",
     "load_documents",
     "load_golden_qa",
     "resolve_citation",
