@@ -115,6 +115,7 @@ class HybridRetriever:
         # across search() calls; closed in close().
         self._embed_cache: SqliteCache | None = None
         self._embed_client: EmbeddingClient | None = None
+        self._closed = False
 
         for name in ("index.sqlite", "vectors.npy", "manifest.json"):
             if not (self._index_dir / name).is_file():
@@ -135,10 +136,14 @@ class HybridRetriever:
         self.close()
 
     def close(self) -> None:
+        self._closed = True
         if self._embed_cache is not None:
             self._embed_cache.close()
             self._embed_cache = None
             self._embed_client = None
+        # Drop the lazily-built embedder: its closure captures the now-closed
+        # cache/client, so keeping it would invite use-after-close errors.
+        self._embedder = None
         if self._owns_reranker and self._reranker is not None:
             close = getattr(self._reranker, "close", None)
             if callable(close):
@@ -146,6 +151,8 @@ class HybridRetriever:
 
     def search(self, query: str, *, top_k: int | None = None) -> list[RetrievedChunk]:
         """Return the best chunks for ``query`` in descending mode-specific score."""
+        if self._closed:
+            raise RetrievalError("retriever is closed")
         if not query.strip():
             raise RetrievalError("query must not be empty")
         limit = self.top_k if top_k is None else top_k

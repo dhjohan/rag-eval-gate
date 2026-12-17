@@ -135,6 +135,11 @@ class CorpusDocument(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("local_filename must not be blank")
+        # A NUL byte (or any control character) would make every later path
+        # operation raise ValueError, aborting the whole download run instead of
+        # failing this one document.
+        if any(ord(char) < 32 or ord(char) == 127 for char in cleaned):
+            raise ValueError("local_filename must not contain control characters")
         if "/" in cleaned or "\\" in cleaned or Path(cleaned).is_absolute():
             raise ValueError("local_filename must be a bare file name, not a path")
         if Path(cleaned).name != cleaned:

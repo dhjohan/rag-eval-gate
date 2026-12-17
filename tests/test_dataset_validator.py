@@ -580,6 +580,48 @@ def test_validate_reports_unresolvable_citation(tmp_path: Path) -> None:
     assert result.smoke_ids == []
 
 
+def test_total_lines_counts_source_lines_not_problems(tmp_path: Path) -> None:
+    # One source line carrying two failing citations must still report one
+    # line; the old total_lines added every citation problem as an extra line.
+    document = _build_document([PAGE_1])
+    docs_dir = tmp_path / "docs"
+    _write_document(docs_dir, document)
+
+    dataset = tmp_path / "golden.jsonl"
+    dataset.write_text(
+        json.dumps(
+            {
+                "qa_id": "qa_two_bad",
+                "question": "q",
+                "reference_answer": "a",
+                "category": "single_fact",
+                "unanswerable": False,
+                "difficulty": "easy",
+                "citations": [
+                    {
+                        "doc_id": "synthetic-doc",
+                        "page_num": 1,
+                        "evidence_quote": "missing one",
+                    },
+                    {
+                        "doc_id": "synthetic-doc",
+                        "page_num": 1,
+                        "evidence_quote": "missing two",
+                    },
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    result = validate_dataset(dataset, docs_dir)
+
+    assert result.total_lines == 1
+    assert len(result.problems) == 2
+    assert {problem.line_number for problem in result.problems} == {1}
+
+
 def test_validate_smoke_ids_are_a_resolved_only_subset(tmp_path: Path) -> None:
     docs_dir = tmp_path / "docs"
     _write_document(docs_dir, _build_document(["quote"]))

@@ -465,6 +465,11 @@ def validate_dataset(
 ) -> ValidateResult:
     """Validate the dataset and resolve every citation to exact offsets."""
     loaded, problems = load_golden_qa(input_path)
+    # Each non-blank source line yields exactly one load outcome (a loaded item
+    # or a single load problem). Capture the line count here, before the
+    # citation-resolution problems below — several of which can share one line —
+    # are appended, so the reported total is not inflated past the real line.
+    total_lines = len(loaded) + len(problems)
     documents = load_documents(docs_dir)
 
     resolved: list[GoldenQAItem] = []
@@ -492,7 +497,7 @@ def validate_dataset(
 
     items = [entry.item for entry in loaded]
     return ValidateResult(
-        total_lines=len(loaded) + len(problems),
+        total_lines=total_lines,
         items=items,
         resolved=resolved,
         problems=problems,

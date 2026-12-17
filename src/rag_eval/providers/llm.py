@@ -409,10 +409,10 @@ class LLMRouter:
             usage = body.get("usage")
             if not isinstance(usage, dict):
                 usage = {}
-            tokens = usage.get("total_tokens")
-            if not isinstance(tokens, int):
-                tokens = int(usage.get("prompt_tokens") or 0) + int(
-                    usage.get("completion_tokens") or 0
+            tokens = _usage_token_count(usage.get("total_tokens"))
+            if tokens == 0:
+                tokens = _usage_token_count(usage.get("prompt_tokens")) + (
+                    _usage_token_count(usage.get("completion_tokens"))
                 )
             model_used = body.get("model")
             if not isinstance(model_used, str) or not model_used:
@@ -551,6 +551,29 @@ def _strict_json_schema(schema: Any) -> Any:
     if isinstance(schema, list):
         return [_strict_json_schema(item) for item in schema]
     return schema
+
+
+def _usage_token_count(value: Any) -> int:
+    """Coerce one usage field to a non-negative int; unusable values become 0.
+
+    Providers emit token counts as ints, numeric strings, or floats, but an
+    error payload can carry arbitrary text. A malformed value must not crash
+    the whole call, so anything that is not a sensible non-negative integer
+    counts as zero and the caller falls back to the component fields.
+    """
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value if value > 0 else 0
+    if isinstance(value, float):
+        return int(value) if value.is_integer() and value > 0 else 0
+    if isinstance(value, str):
+        try:
+            parsed = int(value.strip())
+        except ValueError:
+            return 0
+        return parsed if parsed > 0 else 0
+    return 0
 
 
 def _extract_content(body: Any) -> str:
