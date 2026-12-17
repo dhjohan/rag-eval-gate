@@ -20,7 +20,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DEFAULT_CONFIG_PATH = Path("configs/providers.yaml")
 DEFAULT_CACHE_PATH = Path(".cache/rag_eval.sqlite3")
 
-ENV_PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
+# Match any identifier-style ``${NAME}`` so a lower/mixed-case placeholder is
+# reported as unresolved instead of being silently left as a literal URL.
+ENV_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 StructuredOutput = Literal["json_schema", "json_object", "none"]
 REASONING_EFFORTS = frozenset({"minimal", "low", "medium", "high", "xhigh"})
@@ -92,7 +94,12 @@ class _HttpProvider(_StrictModel):
 
     @model_validator(mode="after")
     def _require_https_when_resolved(self) -> _HttpProvider:
-        if not self.unresolved_env and not self.base_url.startswith("https://"):
+        # Only a placeholder inside base_url itself may defer this check; an
+        # unresolved variable in another field must not license a plaintext
+        # base_url, so test base_url rather than the provider-wide aggregate.
+        if not ENV_PLACEHOLDER.search(self.base_url) and not self.base_url.startswith(
+            "https://"
+        ):
             raise ValueError(f"base_url must be an https URL, got {self.base_url!r}")
         return self
 
@@ -229,6 +236,15 @@ class ProvidersConfig(_StrictModel):
     llm: LLMConfig
     embeddings: EmbeddingsConfig
     rerank: RerankConfig
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _supported_schema_version(cls, value: Any) -> Any:
+        # Pydantic's ``int`` coercion would accept ``True`` as 1; reject bools
+        # and any future version explicitly so a stale file fails loudly.
+        if isinstance(value, bool) or value != 1:
+            raise ValueError("schema_version must be 1")
+        return value
 
 
 class Settings(BaseSettings):
