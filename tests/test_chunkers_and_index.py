@@ -386,6 +386,74 @@ def test_c3_spans_and_raw_text_match_c2() -> None:
     assert [c.page_start for c in c2] == [c.page_start for c in c3]
 
 
+def test_c3_overlap_larger_than_budget_does_not_collapse_stride() -> None:
+    # A 200-token paragraph with overlap (40) above the C3 budget: the unclamped
+    # stride collapsed to 1 and emitted ~160 near-identical chunks. Clamping the
+    # overlap to half the budget keeps the stride meaningful.
+    paragraph = " ".join(f"w{index}" for index in range(200))
+    document = _build_document([f"# Section\n{paragraph}"])
+    config = ChunkConfig(
+        strategy="contextual_heading", max_tokens=50, overlap_tokens=40
+    )
+
+    chunks = chunk_contextual_heading(document, config, OfflineTokenizer())
+
+    assert len(chunks) < 30
+    for chunk in chunks:
+        _assert_invariant(document, chunk)
+        assert chunk.raw_text
+
+
+def test_oversized_heading_is_split_to_the_budget() -> None:
+    # A heading longer than the token budget must be split, not emitted whole.
+    heading = "# " + " ".join(f"h{index}" for index in range(60))
+    document = _build_document([heading])
+    config = ChunkConfig(strategy="structure_aware", max_tokens=20, overlap_tokens=5)
+
+    chunks = chunk_structure_aware(document, config, OfflineTokenizer())
+
+    tokenizer = OfflineTokenizer()
+    assert len(chunks) >= 3
+    for chunk in chunks:
+        _assert_invariant(document, chunk)
+        assert tokenizer.count(chunk.raw_text) <= 20
+
+
+def test_single_row_oversized_table_is_split() -> None:
+    # A one-row table has no data rows to split on; it must still respect
+    # hard_max_table_tokens via a token-window fallback.
+    row = "| " + " ".join(["x"] * 200) + " |"
+    document = _build_document([f"# Data\n{row}"])
+    config = ChunkConfig(
+        strategy="structure_aware",
+        max_tokens=50,
+        overlap_tokens=5,
+        hard_max_table_tokens=20,
+    )
+
+    chunks = chunk_structure_aware(document, config, OfflineTokenizer())
+
+    table_chunks = [chunk for chunk in chunks if chunk.section_path == "Data"]
+    tokenizer = OfflineTokenizer()
+    assert len(table_chunks) >= 2
+    for chunk in table_chunks:
+        _assert_invariant(document, chunk)
+        assert tokenizer.count(chunk.index_text) <= 20
+
+
+def test_context_prefix_bounds_deep_section_path() -> None:
+    # A deeply nested heading path is truncated from the front, keeping the
+    # deepest (most specific) components within a predictable prefix size.
+    document = _build_document(["# Scope\nBody."])
+    deep_path = " > ".join(f"SectionNumber{index}" for index in range(30))
+
+    prefix = _context_prefix(document, deep_path)
+
+    section_value = prefix.split("Section: ", 1)[1].rsplit("]", 1)[0]
+    assert len(section_value) <= 80
+    assert section_value.endswith("SectionNumber29")
+
+
 # -- index id / corpus digest ------------------------------------------------
 
 

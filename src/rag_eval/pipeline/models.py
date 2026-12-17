@@ -15,7 +15,9 @@ STRATEGY_VALUES: tuple[str, ...] = (
 
 # Bump when chunker/tokenizer/index-writing behavior changes so a changed
 # implementation can never reuse an index built by the old one.
-PIPELINE_VERSION = "3"
+# "4": C3 overlap clamped to half the budget, section paths bounded, oversized
+# headings/tables split so hard_max_table_tokens is always enforced.
+PIPELINE_VERSION = "4"
 
 
 class ChunkConfig(BaseModel):
