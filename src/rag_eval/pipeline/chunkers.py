@@ -6,8 +6,9 @@ Every chunk satisfies the hard invariant::
 
 C1 walks the tokenizer's own character spans, so offsets come straight from the
 token stream and are never reconstructed by decoding tokens. C2 and C3 share
-one structural pass (so their spans and ``raw_text`` are identical); C3 only
-changes ``index_text`` by prepending a document/section context prefix.
+one structural pass, but C3 subtracts its context prefix from the token budget,
+so once the prefix is large enough the two can split at different points; for
+small prefixes their spans and ``raw_text`` coincide.
 """
 
 from __future__ import annotations
@@ -188,9 +189,6 @@ def _table_parts(
     """
     cap = cap if cap is not None else config.hard_max_table_tokens
     relative = list(_iter_lines(block.text))
-    if len(relative) < 2:
-        return [(block.start, block.end, "")]
-
     header_count = 1
     if (
         len(relative) >= 2
@@ -198,8 +196,17 @@ def _table_parts(
         and "-" in relative[1][2]
     ):
         header_count = 2
-    if len(relative) <= header_count:
-        return [(block.start, block.end, "")]
+    if len(relative) < 2 or len(relative) <= header_count:
+        # Single-row or header-only table: there are no data rows to split on.
+        # The caller only reaches here for an oversized table, so fall back to a
+        # token-window split; returning the block whole would silently exceed
+        # hard_max_table_tokens.
+        fallback: list[tuple[int, int, str]] = []
+        for start, end in _token_windows(
+            tokenizer.token_char_spans(block.text), cap, 0
+        ):
+            fallback.append((block.start + start, block.start + end, ""))
+        return fallback or [(block.start, block.end, "")]
 
     header_lines = relative[:header_count]
     data_lines = relative[header_count:]
@@ -287,10 +294,27 @@ def _structure_spans(
         )
         accumulator = []
 
+    # Overlap is a fraction of the window; clamping it to half the budget keeps
+    # the stride from collapsing to one token when a large C3 prefix shrinks the
+    # budget below the configured overlap (which would emit one chunk per token).
+    def _clamped_overlap() -> int:
+        return min(config.overlap_tokens, max(0, budget // 2))
+
     for block in blocks if blocks is not None else _structure_blocks(document):
         if block.kind == "heading":
             flush()
-            accumulator = [block]
+            if tokenizer.count(block.text) > budget:
+                # An oversized heading cannot fit one chunk; split it at token
+                # boundaries rather than emit a chunk over the budget.
+                relative = tokenizer.token_char_spans(block.text)
+                for start, end in _token_windows(
+                    relative, budget, _clamped_overlap()
+                ):
+                    spans.append(
+                        _Span(block.start + start, block.start + end, block.section_path)
+                    )
+            else:
+                accumulator = [block]
         elif block.kind == "table":
             flush()
             if tokenizer.count(block.text) <= table_cap:
@@ -305,7 +329,9 @@ def _structure_spans(
             if paragraph_tokens > budget:
                 flush()
                 relative = tokenizer.token_char_spans(block.text)
-                for start, end in _token_windows(relative, budget, config.overlap_tokens):
+                for start, end in _token_windows(
+                    relative, budget, _clamped_overlap()
+                ):
                     spans.append(
                         _Span(block.start + start, block.start + end, block.section_path)
                     )
@@ -321,9 +347,38 @@ def _structure_spans(
     return spans
 
 
+# A deeply nested heading path can grow without bound and collapse the C3 token
+# budget; keep the prefix a predictable size by retaining the deepest (most
+# specific) section components up to this many characters.
+_MAX_SECTION_CHARS = 80
+
+
+def _bounded_section(section_path: str) -> str:
+    """Truncate a section path from the front, keeping the deepest components.
+
+    A single component longer than the whole budget is hard-truncated to its
+    last ``_MAX_SECTION_CHARS`` characters (the most specific tail of the
+    heading), so the result never exceeds the budget.
+    """
+    if len(section_path) <= _MAX_SECTION_CHARS:
+        return section_path
+    parts = section_path.split(" > ")
+    kept: list[str] = []
+    used = 0
+    for part in reversed(parts):
+        if len(part) > _MAX_SECTION_CHARS:
+            part = part[-_MAX_SECTION_CHARS:]
+        extra = len(part) + (len(" > ") if kept else 0)
+        if kept and used + extra > _MAX_SECTION_CHARS:
+            break
+        kept.append(part)
+        used += extra
+    return " > ".join(reversed(kept))
+
+
 def _context_prefix(document: CanonicalDocument, section_path: str) -> str:
     title = document.title.strip() or document.doc_id
-    section = section_path or "Preamble"
+    section = _bounded_section(section_path or "Preamble")
     prefix = f"Document: {title} | Section: {section}"
     if document.effective_date:
         prefix += f" | Effective: {document.effective_date}"
@@ -400,7 +455,11 @@ def chunk_contextual_heading(
 
     The prefix is part of ``index_text``, so its tokens are subtracted from
     both budgets: prose ``index_text`` stays within ``max_tokens`` and table
-    ``index_text`` stays within ``hard_max_table_tokens``.
+    ``index_text`` stays within ``hard_max_table_tokens``, provided the
+    prefix itself fits within each cap. The prefix is the floor: if the
+    document title and section path alone exceed a cap, that cap cannot hold,
+    so ``index_text`` is only guaranteed to be at most
+    ``prefix tokens + content budget``.
     """
     blocks = _structure_blocks(document)
     prefix_tokens = max(
