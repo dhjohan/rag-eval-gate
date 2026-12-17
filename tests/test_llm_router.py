@@ -90,6 +90,39 @@ def test_usage_falls_back_to_prompt_plus_completion(
     assert router.generate([{"role": "user", "content": "hi"}]).usage_tokens == 12
 
 
+def test_malformed_usage_counts_degrade_instead_of_crashing(
+    provider: Callable[..., dict[str, Any]],
+    llm_config: Callable[..., LLMConfig],
+    cache: SqliteCache,
+) -> None:
+    # Garbage token counts must degrade to a usable number, not raise ValueError
+    # out of the whole call (the old int(...) coercion crashed on non-numbers).
+    body = ok_body()
+    body["usage"] = {
+        "total_tokens": "not-a-number",
+        "prompt_tokens": "abc",
+        "completion_tokens": 5,
+    }
+    config = llm_config({"a": provider()})
+    router, _ = make_router(config, cache, lambda req, n: httpx.Response(200, json=body))
+
+    assert router.generate([{"role": "user", "content": "hi"}]).usage_tokens == 5
+
+
+def test_numeric_string_token_counts_are_accepted(
+    provider: Callable[..., dict[str, Any]],
+    llm_config: Callable[..., LLMConfig],
+    cache: SqliteCache,
+) -> None:
+    # Providers that stringify token counts keep working.
+    body = ok_body()
+    body["usage"] = {"total_tokens": "42"}
+    config = llm_config({"a": provider()})
+    router, _ = make_router(config, cache, lambda req, n: httpx.Response(200, json=body))
+
+    assert router.generate([{"role": "user", "content": "hi"}]).usage_tokens == 42
+
+
 def test_429_is_retried_and_retry_after_is_honoured(
     provider: Callable[..., dict[str, Any]],
     llm_config: Callable[..., LLMConfig],
