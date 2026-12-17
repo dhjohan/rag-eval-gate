@@ -17,7 +17,11 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from rag_eval.cli import app
-from rag_eval.ingest.canonical_parser import parse_pdf, write_canonical_document
+from rag_eval.ingest.canonical_parser import (
+    CanonicalParseError,
+    parse_pdf,
+    write_canonical_document,
+)
 from rag_eval.ingest.manifest import CorpusDocument, sha256_file, write_corpus_config
 from rag_eval.ingest.models import CanonicalDocument, CanonicalPage
 
@@ -133,6 +137,55 @@ def test_indented_bullets_are_not_split_into_columns(tmp_path: Path) -> None:
 
     positions = [text.index(word) for word in ["First", "Second", "Third", "Fourth"]]
     assert positions == sorted(positions)
+
+
+def test_order_items_emits_each_item_once_when_full_width_midpoints_cross() -> None:
+    # Tall two-column items plus a full-width TABLE (midpoint 250) and a
+    # full-width HEADING (midpoint 120) overlap. Sorting the band boundaries by
+    # top edge (y0) put TABLE first; the non-monotonic midpoints then made the
+    # tail re-emit L1/R1. Sorting by midpoint partitions the page cleanly.
+    from rag_eval.ingest.canonical_parser import _LayoutItem, _order_items
+
+    def item(x0: float, y0: float, x1: float, y1: float, text: str) -> _LayoutItem:
+        return _LayoutItem(x0, y0, x1, y1, text, "text")
+
+    items = [
+        item(0, 0, 100, 300, "L1"),
+        item(0, 310, 100, 320, "L2"),
+        item(300, 0, 400, 300, "R1"),
+        item(300, 310, 400, 320, "R2"),
+        item(0, 100, 600, 400, "TABLE"),
+        item(0, 110, 600, 130, "HEADING"),
+    ]
+    ordered = [entry.text for entry in _order_items(items, 612)]
+
+    assert len(ordered) == len(items)
+    assert len(set(ordered)) == len(items)
+    assert set(ordered) == {"L1", "L2", "R1", "R2", "TABLE", "HEADING"}
+
+
+def test_parse_wraps_token_counter_failure(tmp_path: Path) -> None:
+    # A token counter that fails (e.g. a cold cl100k_base cache with no network)
+    # must surface as a clean CanonicalParseError, not a raw exception escaping
+    # the CLI's error guard.
+    path = tmp_path / "counter.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=600)
+    page.insert_text(fitz.Point(72, 100), "Hello", fontsize=11)
+    doc.save(path)
+    doc.close()
+
+    def boom(_text: str) -> int:
+        raise RuntimeError("tiktoken cache miss")
+
+    with pytest.raises(CanonicalParseError, match="failed to count tokens"):
+        parse_pdf(
+            path,
+            doc_id="test-doc",
+            title="Test",
+            sha256=SHA,
+            token_counter=boom,
+        )
 
 
 # -- tables -----------------------------------------------------------------
