@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -146,6 +147,13 @@ class _FakeEmbedder:
 class _ZeroEmbedder:
     def __call__(self, texts: Any) -> np.ndarray:
         return np.zeros((len(list(texts)), 64), dtype=np.float32)
+
+
+class _NaNEmbedder:
+    def __call__(self, texts: Any) -> np.ndarray:
+        matrix = np.zeros((len(list(texts)), 64), dtype=np.float32)
+        matrix[0, 0] = np.nan
+        return matrix
 
 
 class _FakeEncoding:
@@ -552,7 +560,9 @@ def test_build_index_writes_all_artifacts(tmp_path: Path) -> None:
 def test_sqlite_chunks_and_fts_are_populated(tmp_path: Path) -> None:
     result = _build(tmp_path)
 
-    with sqlite3.connect(result.index_dir / "index.sqlite") as connection:
+    # ``with sqlite3.connect(...)`` only manages the transaction; wrap in
+    # closing() so the connection is actually closed (no ResourceWarning).
+    with closing(sqlite3.connect(result.index_dir / "index.sqlite")) as connection:
         count = connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         assert count == result.chunk_count
 
@@ -604,6 +614,13 @@ def test_build_index_zero_vectors_stay_finite(tmp_path: Path) -> None:
     vectors = np.load(result.index_dir / "vectors.npy")
     assert np.all(np.isfinite(vectors))
     assert np.allclose(vectors, 0.0)
+
+
+def test_build_index_rejects_non_finite_vectors(tmp_path: Path) -> None:
+    # A NaN/Inf row must fail the build, not be normalised to NaN and persisted
+    # to vectors.npy (which would poison every later dense query).
+    with pytest.raises(IndexBuildError, match="non-finite"):
+        _build(tmp_path, embedder=_NaNEmbedder())
 
 
 def test_build_index_requires_documents(tmp_path: Path) -> None:

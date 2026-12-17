@@ -347,6 +347,22 @@ def test_bm25_and_dense_searches_close_sqlite_connections(
     assert bm25_hits
 
 
+def test_search_after_close_fails_cleanly(tmp_path: Path) -> None:
+    # Use-after-close must raise a RetrievalError, not a sqlite3 error from the
+    # closed embedding cache; close() is also idempotent.
+    index_dir, _config = _build(tmp_path)
+    retriever = HybridRetriever(
+        index_dir, mode="bm25", providers_config_path=tmp_path / "missing.yaml"
+    )
+    assert retriever.search("cybersecurity", top_k=3)
+
+    retriever.close()
+    retriever.close()  # idempotent
+
+    with pytest.raises(RetrievalError, match="closed"):
+        retriever.search("cybersecurity", top_k=3)
+
+
 class _FakeCache:
     instances: ClassVar[list[_FakeCache]] = []
 

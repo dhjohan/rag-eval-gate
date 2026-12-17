@@ -235,6 +235,11 @@ def _normalise_vectors(vectors: np.ndarray, dims: int, expected: int) -> np.ndar
         raise IndexBuildError(
             f"embedding matrix has {array.shape[0]} rows, expected {expected}"
         )
+    # A NaN/Inf row would normalise to NaN and be persisted to vectors.npy,
+    # poisoning every later dense query. The real EmbeddingClient already
+    # rejects non-finite vectors; this guards the injected-embedder seam.
+    if not np.all(np.isfinite(array)):
+        raise IndexBuildError("embedding matrix contains non-finite values (NaN/Inf)")
     norms = np.linalg.norm(array, axis=1, keepdims=True)
     return (array / np.maximum(norms, 1e-12)).astype(np.float32)
 
