@@ -140,7 +140,12 @@ class SqliteCache:
             ).fetchone()
         if row is None:
             return None
-        vector = np.frombuffer(row["vector"], dtype=np.float32)
+        try:
+            vector = np.frombuffer(row["vector"], dtype=np.float32)
+        except (ValueError, TypeError):
+            # Truncated or malformed BLOB (e.g. a partial write): a cache miss,
+            # never a crash.
+            return None
         if vector.size != dims:
             # Corrupt or mismatched payload: treat as a miss rather than lying.
             return None
@@ -246,7 +251,13 @@ class SqliteCache:
         A single upsert guarded by the limit keeps two concurrent processes from
         both observing ``used = limit - 1`` and over-spending. Returns ``False``
         without writing anything when the budget is exhausted.
+
+        A non-positive limit is exhausted by definition: the upsert's ``WHERE``
+        guard only applies to the update branch, so without this early return a
+        fresh key would insert ``used = 1`` and report success.
         """
+        if limit is not None and limit <= 0:
+            return False
         with self._lock, self._conn:
             cursor = self._conn.execute(
                 "INSERT INTO quota_usage (provider, window_date, used) VALUES (?, ?, 1) "

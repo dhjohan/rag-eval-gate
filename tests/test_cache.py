@@ -35,6 +35,19 @@ def test_put_embedding_rejects_wrong_dimensions(cache: SqliteCache) -> None:
         cache.put_embedding(sha256_text("x"), "model-a", 4, [0.1, 0.2, 0.3])
 
 
+def test_truncated_embedding_blob_is_a_cache_miss(cache: SqliteCache) -> None:
+    # A partial/corrupt BLOB (byte count not a multiple of float32) must read
+    # as a miss, not raise out of get_embedding.
+    digest = sha256_text("hello")
+    cache._conn.execute(
+        "INSERT INTO embedding_cache (content_sha256, model_id, dims, vector, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (digest, "model-a", 3, b"\x00\x00\x00", "2026-11-22T00:00:00+00:00"),
+    )
+    cache._conn.commit()
+    assert cache.get_embedding(digest, "model-a", 3) is None
+
+
 def test_put_embedding_rejects_two_dimensional_input(cache: SqliteCache) -> None:
     with pytest.raises(ValueError, match="1-D"):
         cache.put_embedding(sha256_text("x"), "model-a", 3, [[0.1, 0.2, 0.3]])  # type: ignore[list-item]
@@ -160,6 +173,15 @@ def test_unlimited_quota_never_blocks(cache: SqliteCache) -> None:
     for _ in range(50):
         assert cache.try_consume_quota("p", "2026-11-22", None) is True
     assert cache.get_quota_used("p", "2026-11-22") == 50
+
+
+@pytest.mark.parametrize("limit", [0, -5])
+def test_non_positive_quota_never_admits(cache: SqliteCache, limit: int) -> None:
+    # A fresh key must not be inserted as "used" when the budget is exhausted
+    # by definition; the upsert's WHERE guard only covers the update branch.
+    assert cache.try_consume_quota("p", "2026-11-22", limit) is False
+    assert cache.try_consume_quota("p", "2026-11-22", limit) is False
+    assert cache.get_quota_used("p", "2026-11-22") == 0
 
 
 def test_release_quota_floors_at_zero(cache: SqliteCache) -> None:
