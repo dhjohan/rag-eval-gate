@@ -228,3 +228,8 @@ __marimo__/
 data/raw/
 data/processed/
 data/indexes/
+
+# Derived by `rag-eval dataset validate`; the hand-authored golden_qa.jsonl is
+# the artifact of record, these resolved/smoke outputs are regenerated from it.
+data/eval/golden_qa.resolved.json
+data/eval/smoke_qa_ids.json

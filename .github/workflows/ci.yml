@@ -34,7 +34,7 @@ jobs:
 
       - name: Guard against banned heavy dependencies
         run: |
-          if uv pip list | grep -Eiq '^(torch|onnxruntime|transformers|sentence-transformers|spacy|docling|marker|easyocr|ollama|ragas|deepeval)[[:space:]]'; then
+          if uv pip list | grep -Eiq '^(torch|onnxruntime|transformers|sentence-transformers|spacy|docling|marker|unstructured|easyocr|ollama|ragas|deepeval)[[:space:]]'; then
             echo "::error::Banned heavy dependency detected"
             exit 1
           fi
