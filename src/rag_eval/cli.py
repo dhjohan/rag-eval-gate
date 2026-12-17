@@ -437,9 +437,14 @@ def corpus_parse(
 
     try:
         payload = json.loads(manifest.read_text(encoding="utf-8"))
-        entries = [
-            ManifestEntry.model_validate(item) for item in payload.get("documents", [])
-        ]
+        # A valid-JSON manifest that is not an object (e.g. a bare list) would
+        # raise AttributeError from .get, which the guard below does not catch.
+        if not isinstance(payload, dict):
+            raise ValueError("manifest must be a JSON object")
+        documents = payload.get("documents", [])
+        if not isinstance(documents, list):
+            raise ValueError("manifest 'documents' must be a list")
+        entries = [ManifestEntry.model_validate(item) for item in documents]
     except (ValueError, KeyError, TypeError) as exc:
         typer.secho(f"FAIL  invalid manifest {manifest}: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None

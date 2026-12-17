@@ -398,6 +398,28 @@ def test_model_rejects_first_page_not_at_zero() -> None:
         CanonicalDocument.model_validate(payload)
 
 
+def test_model_rejects_two_char_separator_that_is_not_newlines() -> None:
+    # The gap is two characters (so the old "+2" check passed) but not '\n\n';
+    # consumers that rebuild text by joining the page slices would get a
+    # different string than full_text.
+    payload = _tiled_payload()
+    payload["full_text"] = "alphaXYomega"
+    payload["pages"][1].update(start_char=7, end_char=12, text="omega")
+
+    with pytest.raises(ValidationError, match="separator"):
+        CanonicalDocument.model_validate(payload)
+
+
+def test_model_rejects_lone_surrogate_in_full_text() -> None:
+    # A lone surrogate is a legal Python str but fails .encode("utf-8"), which
+    # corpus_digest and the tokenizer rely on; it must be a validation error.
+    payload = _tiled_payload()
+    payload["full_text"] = "alpha\ud800omega"
+
+    with pytest.raises(ValidationError, match="UTF-8 encodable"):
+        CanonicalDocument.model_validate(payload)
+
+
 # -- CLI --------------------------------------------------------------------
 
 
@@ -548,6 +570,34 @@ def test_cli_parse_fails_without_manifest(tmp_path: Path) -> None:
 
     assert result.exit_code == 1
     assert "manifest not found" in _combined_output(result)
+
+
+def test_cli_parse_rejects_non_object_manifest(tmp_path: Path) -> None:
+    # Valid JSON that is not an object used to raise AttributeError from
+    # payload.get, escaping the error guard as a traceback.
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("[1, 2, 3]", encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        ["corpus", "parse", "--manifest", str(manifest), "--out-dir", str(tmp_path / "out")],
+    )
+
+    assert result.exit_code == 1
+    output = _combined_output(result)
+    assert "invalid manifest" in output
+    assert "AttributeError" not in output
+
+
+def test_cli_parse_rejects_non_list_documents(tmp_path: Path) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"documents": {"a": 1}}), encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        ["corpus", "parse", "--manifest", str(manifest), "--out-dir", str(tmp_path / "out")],
+    )
+
+    assert result.exit_code == 1
+    assert "invalid manifest" in _combined_output(result)
 
 
 def _write_canonical(directory: Path, doc_id: str, token_count: int) -> None:
