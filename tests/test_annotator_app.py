@@ -450,6 +450,36 @@ def test_apptest_verify_uses_widget_value_edited_in_the_same_rerun(
     assert any("quote not found" in error.value for error in at.error)
 
 
+def test_apptest_save_persists_citation_quote_edited_in_the_same_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edited citation quote must be what Save writes to the JSONL.
+
+    Regression: ``on_click`` runs before the script body syncs widgets, so
+    Save used to persist the previous run's quote.
+    """
+    pytest.importorskip("streamlit")
+    item = {
+        **_valid_item("qa_001"),
+        "category": "single_fact",
+        "unanswerable": False,
+        "citations": [
+            {"doc_id": "synthetic-doc", "page_num": 1, "evidence_quote": PAGE_TEXT}
+        ],
+    }
+    at, dataset = _run_app(monkeypatch, tmp_path, json.dumps(item) + "\n")
+    _load_first_item(at)
+
+    quote = next(ta for ta in at.text_area if ta.label == "evidence_quote")
+    quote.set_value("cybersecurity plan")
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+
+    assert not at.error
+    lines = [json.loads(line) for line in dataset.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["citations"][0]["evidence_quote"] == "cybersecurity plan"
+
+
 def test_apptest_category_change_in_the_same_rerun_as_save_is_honoured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
