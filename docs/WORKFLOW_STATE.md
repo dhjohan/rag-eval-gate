@@ -571,6 +571,39 @@ chunk has an empty `index_text`.
 All three landed through a PR whose `lint and offline tests` check was green;
 `main` is branch-protected.
 
+## Audit remediation and pipeline-4 rebuild (2026-12-17)
+
+An audit of the parsing/chunking/annotator stack produced several fixes, landed as
+five branches and integrated with the pending atomic-writes refactor + annotator
+scroll work (`fix/annotator-citation-quote-matching`):
+
+| Branch | Change |
+| --- | --- |
+| `fix/annotator-widget-state` | Save/Verify act on current widget state; no false discard warning |
+| `fix/runtime-edge-cases` | Placeholder/URL/schema guards, cache quota, malformed-usage and manifest handling |
+| `fix/chunker-budget-invariants` | C3 overlap clamp, bounded section prefix, oversized heading/table splits; `PIPELINE_VERSION = 4` |
+| `fix/parser-layout-duplication` | Reading-order partition by boundary midpoint; token-counter failures wrapped |
+| `chore/audit-hygiene` | CI dep guard includes `unstructured`; derived eval outputs git-ignored |
+
+Post-merge operator steps, all re-run on 2026-12-17:
+
+- `corpus parse`: all 30 documents re-parsed. Only `fda-computer-software-assurance`
+  and `fda-pccp-ai-devices` changed; both diffs are pure de-duplication of table
+  fragments the old ordering double-emitted (no unique lines lost, zero citation
+  offsets moved).
+- `dataset validate`: **19/19 items valid, 0 problems** (three items unresolvable
+  before — `qa-gwp-004`, `qa-mdds-001`, `qa-mdds-002` — now resolve, thanks to the
+  quote-normalising validator from PR #25). `smoke_qa_ids.json` re-derived
+  (membership shifted).
+- All three Jina indexes rebuilt at `PIPELINE_VERSION=4`: `fixed_token` 1,159
+  chunks (`0354ac553cba927f`), `structure_aware` 2,055 (`d76abf3f5f6b4343`),
+  `contextual_heading` 2,124 (`a131a67eb4860942`); `corpus_sha256=5c3d6af0b4959b7f…`.
+  Smoke queries (hybrid_rrf and rerank) return sensible FDA cybersecurity hits.
+  Stale pipeline-3 index directories were removed.
+- Verification: `ruff` and `mypy` clean; `pytest -q` → **425 passed**.
+- `golden_qa.jsonl` remains untracked by design; it is the hand-authored source
+  of truth and any decision to version it is open.
+
 ## Golden QA authoring: IN PROGRESS
 
 Sprint 3A delivered the schema, validator, split generator and Streamlit
@@ -581,14 +614,14 @@ now:
 python -m uv run --extra ui streamlit run src/rag_eval/tools/annotator_app.py
 ```
 
-State of `data/eval/golden_qa.jsonl`: **13 items**, all schema-valid and
-resolved (`lines 13  valid 13  resolved 13  problems 0`). `--strict` still fails
-coverage: 13 items < `MIN_ITEMS = 100`, and `conditional_policy` /
-`unanswerable` each have 2 items < `MIN_PER_CATEGORY = 3`.
+State of `data/eval/golden_qa.jsonl`: **19 items**, all schema-valid and
+resolved (`lines 19  valid 19  resolved 19  problems 0`). `--strict` still
+fails coverage: 19 items < `MIN_ITEMS = 100`, and `unanswerable` (2) is below
+`MIN_PER_CATEGORY = 3`.
 
-Current verification: `pytest -q` → **389 passed**; `ruff` and `mypy` clean.
-The atomic-write, type-safety, and shared-identifier cleanups from the code
-review are included in the current branch.
+Current verification: `pytest -q` → **425 passed**; `ruff` and `mypy` clean.
+The atomic-write, type-safety, and shared-identifier cleanups, plus the audit
+remediation branches and the 2026-12-17 re-parse, are on `main`.
 
 ## Not done (deliberately)
 
