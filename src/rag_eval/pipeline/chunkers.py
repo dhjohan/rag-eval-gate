@@ -354,13 +354,20 @@ _MAX_SECTION_CHARS = 80
 
 
 def _bounded_section(section_path: str) -> str:
-    """Truncate a section path from the front, keeping the deepest components."""
+    """Truncate a section path from the front, keeping the deepest components.
+
+    A single component longer than the whole budget is hard-truncated to its
+    last ``_MAX_SECTION_CHARS`` characters (the most specific tail of the
+    heading), so the result never exceeds the budget.
+    """
     if len(section_path) <= _MAX_SECTION_CHARS:
         return section_path
     parts = section_path.split(" > ")
     kept: list[str] = []
     used = 0
     for part in reversed(parts):
+        if len(part) > _MAX_SECTION_CHARS:
+            part = part[-_MAX_SECTION_CHARS:]
         extra = len(part) + (len(" > ") if kept else 0)
         if kept and used + extra > _MAX_SECTION_CHARS:
             break
@@ -450,7 +457,11 @@ def chunk_contextual_heading(
 
     The prefix is part of ``index_text``, so its tokens are subtracted from
     both budgets: prose ``index_text`` stays within ``max_tokens`` and table
-    ``index_text`` stays within ``hard_max_table_tokens``.
+    ``index_text`` stays within ``hard_max_table_tokens``, provided the
+    prefix itself fits within each cap. The prefix is the floor: if the
+    document title and section path alone exceed a cap, that cap cannot hold,
+    so ``index_text`` is only guaranteed to be at most
+    ``prefix tokens + content budget``.
     """
     blocks = _structure_blocks(document)
     prefix_tokens = max(

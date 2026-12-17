@@ -454,6 +454,20 @@ def test_context_prefix_bounds_deep_section_path() -> None:
     assert section_value.endswith("SectionNumber29")
 
 
+def test_context_prefix_bounds_single_long_heading_component() -> None:
+    # A single heading component longer than the whole budget must also be
+    # bounded; the multi-component test above does not exercise this path.
+    document = _build_document(["# Scope\nBody."])
+    long_heading = "Alpha bravo charlie delta echo foxtrot golf hotel " * 4
+    assert len(long_heading) > 80
+
+    prefix = _context_prefix(document, long_heading)
+
+    section_value = prefix.split("Section: ", 1)[1].rsplit("]", 1)[0]
+    assert len(section_value) <= 80
+    assert section_value == long_heading[-80:]
+
+
 # -- index id / corpus digest ------------------------------------------------
 
 
