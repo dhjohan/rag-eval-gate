@@ -275,7 +275,9 @@ def main() -> None:
     def _snapshot() -> str:
         # Include the widget values, not just the session draft: on_click
         # callbacks run before the script body syncs widgets into `draft`,
-        # so a same-rerun edit+load would otherwise look clean.
+        # so a same-rerun edit+load would otherwise look clean. Only draft
+        # fields count: the document/page viewer and the load dropdown are
+        # view state, and counting them would warn after a plain selection.
         token = st.session_state.get("token", 0)
         widget_keys = [
             f"qa_id_{token}",
@@ -284,9 +286,6 @@ def main() -> None:
             f"category_{token}",
             f"difficulty_{token}",
             f"notes_{token}",
-            f"selected_doc_{token}",
-            f"selected_page_{token}",
-            f"load_choice_{token}",
         ]
         for index, _ in enumerate(st.session_state.get("citations", [])):
             widget_keys.extend(
@@ -307,6 +306,66 @@ def main() -> None:
             default=str,
         )
 
+    def _sync_from_widgets() -> None:
+        """Copy current widget values into the session draft and citations.
+
+        Streamlit runs ``on_click`` callbacks *before* the script body syncs
+        widgets into ``draft``/``citations``, so Save/Verify must read the
+        widget state directly or they would act on the previous run's values
+        and silently ignore edits made in the same rerun as the click.
+
+        A field whose widget key is absent (a draft driven programmatically,
+        with no widgets rendered for it) keeps its current value: there is no
+        widget state to read, and blanking it would discard real content.
+        """
+        token = st.session_state.token
+        draft: dict[str, Any] = st.session_state.draft
+        sentinel = object()
+
+        def _synced(key: str, fallback: Any) -> Any:
+            value = st.session_state.get(key, sentinel)
+            return fallback if value is sentinel else value
+
+        draft["qa_id"] = str(_synced(f"qa_id_{token}", draft.get("qa_id", "")) or "")
+        draft["question"] = str(
+            _synced(f"question_{token}", draft.get("question", "")) or ""
+        )
+        draft["reference_answer"] = str(
+            _synced(f"answer_{token}", draft.get("reference_answer", "")) or ""
+        )
+        draft["category"] = _synced(
+            f"category_{token}", draft.get("category", "single_fact")
+        )
+        draft["difficulty"] = _synced(
+            f"difficulty_{token}", draft.get("difficulty", "medium")
+        )
+        draft["notes"] = str(_synced(f"notes_{token}", draft.get("notes", "")) or "")
+
+        citations: list[dict[str, Any]] = []
+        for index, existing in enumerate(st.session_state.citations):
+            citations.append(
+                {
+                    "doc_id": _synced(
+                        f"cit_doc_{token}_{index}", existing.get("doc_id", EMPTY_DOC_ID)
+                    )
+                    or EMPTY_DOC_ID,
+                    "page_num": int(
+                        _synced(
+                            f"cit_page_{token}_{index}", existing.get("page_num", 1)
+                        )
+                        or 1
+                    ),
+                    "evidence_quote": str(
+                        _synced(
+                            f"cit_quote_{token}_{index}",
+                            existing.get("evidence_quote", ""),
+                        )
+                        or ""
+                    ),
+                }
+            )
+        st.session_state.citations = citations
+
     if "token" not in st.session_state:
         st.session_state.token = 0
     if "draft" not in st.session_state:
@@ -317,7 +376,11 @@ def main() -> None:
             {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
         ]
     if "draft_baseline" not in st.session_state:
-        st.session_state.draft_baseline = _snapshot()
+        # The baseline must describe the first *fully rendered* state (widget
+        # values included), so it is captured at the end of the script body
+        # via the pending flag instead of here, before widgets exist.
+        st.session_state.draft_baseline = None
+        st.session_state.baseline_pending = True
     token = st.session_state.token
     draft: dict[str, Any] = st.session_state.draft
 
@@ -414,7 +477,8 @@ def main() -> None:
         def _apply_load(item: dict[str, Any] | None) -> None:
             if item is None:
                 return
-            if _snapshot() != st.session_state.get("draft_baseline"):
+            baseline = st.session_state.get("draft_baseline")
+            if baseline is not None and _snapshot() != baseline:
                 st.session_state.pending_load_warning = (
                     "Discarded unsaved changes in the current draft while loading "
                     f"{item.get('qa_id')!r}."
@@ -433,7 +497,10 @@ def main() -> None:
                 {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
             ]
             st.session_state.draft_source = str(item.get("qa_id", ""))
-            st.session_state.draft_baseline = _snapshot()
+            # Capture the baseline only after the widgets re-render for the new
+            # token (end of the script body); a snapshot here would still hold
+            # the previous token's widget values and always look dirty.
+            st.session_state.baseline_pending = True
             st.session_state.token += 1
 
         if load_choice != "<new>":
@@ -532,8 +599,12 @@ def main() -> None:
     verify_col, save_col = st.columns(2)
 
     def _verify() -> None:
+        # This callback runs before the script body syncs widgets, so read the
+        # widget state directly; otherwise an edit made in the same rerun as
+        # the click would be silently ignored.
+        _sync_from_widgets()
         st.session_state.scroll_to_top = True
-        if unanswerable:
+        if st.session_state.draft.get("category") == "unanswerable":
             st.success("Unanswerable item: no citations required.")
             return
         citations = st.session_state.citations
@@ -560,13 +631,18 @@ def main() -> None:
                 )
 
     def _save() -> None:
+        # Same callback-ordering rule as _verify: act on the widgets' current
+        # values, not on the previous run's synced draft.
+        _sync_from_widgets()
+        draft = st.session_state.draft
+        citations = st.session_state.citations
+        unanswerable = draft.get("category") == "unanswerable"
         if not unanswerable and any(
-            not str(citation.get("doc_id", ""))
-            for citation in st.session_state.citations
+            not str(citation.get("doc_id", "")) for citation in citations
         ):
             st.error("Select a document for every citation before saving (doc_id is empty).")
             return
-        payload = _build_payload(st.session_state.draft, st.session_state.citations)
+        payload = _build_payload(draft, citations)
         try:
             item = GoldenQAItem.model_validate(payload)
         except Exception as exc:  # pydantic ValidationError
@@ -619,7 +695,9 @@ def main() -> None:
             {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}
         ]
         st.session_state.draft_source = "<new>"
-        st.session_state.draft_baseline = _snapshot()
+        # Same rule as _apply_load: the fresh draft's baseline is captured at
+        # the end of the next script run, after its widgets exist.
+        st.session_state.baseline_pending = True
         st.session_state.token += 1
         st.rerun()
 
@@ -627,6 +705,13 @@ def main() -> None:
     save_col.button(
         "Save item", key=f"save_{token}", type="primary", on_click=_save
     )
+
+    # The unsaved-changes baseline is the last *fully rendered* state. Capture
+    # it here — after every widget exists — whenever a load/save just reset the
+    # draft, so the guard compares like with like and never fires on a pristine
+    # draft.
+    if st.session_state.pop("baseline_pending", False):
+        st.session_state.draft_baseline = _snapshot()
 
 
 if __name__ == "__main__":  # pragma: no cover - Streamlit entrypoint
