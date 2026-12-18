@@ -24,7 +24,7 @@ from rag_eval.config import (
     Settings,
     build_env,
     load_providers_config,
-    resolve_api_key,
+    make_api_key_resolver,
 )
 from rag_eval.pipeline.index import IndexBuildError, read_manifest
 from rag_eval.pipeline.models import ChunkConfig, IndexManifest
@@ -115,6 +115,7 @@ class HybridRetriever:
         # across search() calls; closed in close().
         self._embed_cache: SqliteCache | None = None
         self._embed_client: EmbeddingClient | None = None
+        self._closed = False
 
         for name in ("index.sqlite", "vectors.npy", "manifest.json"):
             if not (self._index_dir / name).is_file():
@@ -135,10 +136,14 @@ class HybridRetriever:
         self.close()
 
     def close(self) -> None:
+        self._closed = True
         if self._embed_cache is not None:
             self._embed_cache.close()
             self._embed_cache = None
             self._embed_client = None
+        # Drop the lazily-built embedder: its closure captures the now-closed
+        # cache/client, so keeping it would invite use-after-close errors.
+        self._embedder = None
         if self._owns_reranker and self._reranker is not None:
             close = getattr(self._reranker, "close", None)
             if callable(close):
@@ -146,6 +151,8 @@ class HybridRetriever:
 
     def search(self, query: str, *, top_k: int | None = None) -> list[RetrievedChunk]:
         """Return the best chunks for ``query`` in descending mode-specific score."""
+        if self._closed:
+            raise RetrievalError("retriever is closed")
         if not query.strip():
             raise RetrievalError("query must not be empty")
         limit = self.top_k if top_k is None else top_k
@@ -285,9 +292,7 @@ class HybridRetriever:
             client = EmbeddingClient(
                 single,
                 cache,
-                api_key_resolver=lambda env_name: resolve_api_key(
-                    env_name, settings, environ=env
-                ),
+                api_key_resolver=make_api_key_resolver(settings, environ=env),
             )
             self._embed_cache = cache
             self._embed_client = client
@@ -313,9 +318,7 @@ class HybridRetriever:
         providers = load_providers_config(self._providers_config_path, env=env)
         self._reranker = Reranker(
             providers.rerank,
-            api_key_resolver=lambda env_name: resolve_api_key(
-                env_name, settings, environ=env
-            ),
+            api_key_resolver=make_api_key_resolver(settings, environ=env),
         )
         self._owns_reranker = True
         return self._reranker

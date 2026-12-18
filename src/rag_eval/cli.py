@@ -6,7 +6,7 @@ import json
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import TypeGuard
 
 import typer
 from rich.console import Console
@@ -20,6 +20,7 @@ from rag_eval.config import (
     Settings,
     build_env,
     load_providers_config,
+    make_api_key_resolver,
     resolve_api_key,
 )
 from rag_eval.evals.dataset import CATEGORY_VALUES
@@ -257,13 +258,17 @@ def _status(enabled: bool, configured: bool, has_key: bool, unresolved: tuple[st
     return "ready"
 
 
+def _is_retrieval_mode(value: str) -> TypeGuard[RetrievalMode]:
+    return value in RETRIEVAL_MODES
+
+
 def _live_probe(
     target: str,
     providers: ProvidersConfig,
     settings: Settings,
     env: dict[str, str],
 ) -> None:
-    resolver = lambda name: resolve_api_key(name, settings, environ=env)  # noqa: E731
+    resolver = make_api_key_resolver(settings, environ=env)
 
     with SqliteCache(settings.rag_eval_cache_path) as cache:
         try:
@@ -437,9 +442,14 @@ def corpus_parse(
 
     try:
         payload = json.loads(manifest.read_text(encoding="utf-8"))
-        entries = [
-            ManifestEntry.model_validate(item) for item in payload.get("documents", [])
-        ]
+        # A valid-JSON manifest that is not an object (e.g. a bare list) would
+        # raise AttributeError from .get, which the guard below does not catch.
+        if not isinstance(payload, dict):
+            raise ValueError("manifest must be a JSON object")
+        documents = payload.get("documents", [])
+        if not isinstance(documents, list):
+            raise ValueError("manifest 'documents' must be a list")
+        entries = [ManifestEntry.model_validate(item) for item in documents]
     except (ValueError, KeyError, TypeError) as exc:
         typer.secho(f"FAIL  invalid manifest {manifest}: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
@@ -997,7 +1007,7 @@ def query(
     ),
 ) -> None:
     """Retrieve the best chunks for a question from a built hybrid index."""
-    if mode not in RETRIEVAL_MODES:
+    if not _is_retrieval_mode(mode):
         typer.secho(
             f"FAIL  --mode must be one of: {', '.join(RETRIEVAL_MODES)}",
             fg=typer.colors.RED,
@@ -1061,7 +1071,7 @@ def query(
     try:
         with HybridRetriever(
             Path(out_dir) / index_id,
-            mode=cast(RetrievalMode, mode),
+            mode=mode,
             top_k=top_k,
             providers_config_path=config_path,
             settings=settings,

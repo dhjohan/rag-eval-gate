@@ -205,7 +205,7 @@ def test_write_corpus_config_cleans_up_tmp_on_failure(
 ) -> None:
     config = tmp_path / "corpus.yaml"
     monkeypatch.setattr(
-        "rag_eval.ingest.manifest.os.replace",
+        "rag_eval.atomic.os.replace",
         lambda src, dst: (_ for _ in ()).throw(OSError("disk full")),
     )
 
@@ -220,7 +220,7 @@ def test_write_manifest_cleans_up_tmp_on_failure(
 ) -> None:
     manifest = tmp_path / "manifest.json"
     monkeypatch.setattr(
-        "rag_eval.ingest.manifest.os.replace",
+        "rag_eval.atomic.os.replace",
         lambda src, dst: (_ for _ in ()).throw(OSError("disk full")),
     )
 
@@ -779,6 +779,8 @@ def test_cli_scan_local_fails_without_raw_dir(tmp_path: Path) -> None:
         {"doc_id": "Bad Slug", "title": "Bad", "local_filename": "a.pdf"},
         {"doc_id": "bad-path", "title": "Bad", "local_filename": "../escape.pdf"},
         {"doc_id": "bad-ext", "title": "Bad", "local_filename": "notes.txt"},
+        {"doc_id": "nul-name", "title": "Bad", "local_filename": "a\x00.pdf"},
+        {"doc_id": "ctl-name", "title": "Bad", "local_filename": "a\x1b.pdf"},
         {"doc_id": "bad-url", "title": "Bad", "source_url": "ftp://example.invalid/a.pdf"},
         {
             "doc_id": "bad-hash",

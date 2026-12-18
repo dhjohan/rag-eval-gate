@@ -390,3 +390,230 @@ def test_apptest_answerable_save_requires_a_doc_id(
 
     assert any("doc_id is empty" in error.value for error in at.error)
     assert dataset.read_text(encoding="utf-8") == ""
+
+
+def test_apptest_verify_alignment_consumes_scroll_to_top_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Clicking Verify alignment requests a scroll-to-top and consumes the flag."""
+    pytest.importorskip("streamlit")
+
+    at, _ = _run_app(monkeypatch, tmp_path, json.dumps(_valid_item()) + "\n")
+    assert "scroll_to_top" not in at.session_state
+
+    verify = next(button for button in at.button if button.label == "Verify alignment")
+    verify.click().run()
+
+    assert not at.exception
+    # The flag was set by the on_click callback and consumed during the rerun.
+    assert "scroll_to_top" not in at.session_state
+    # The fresh draft is answerable with an empty citation doc_id, so verify
+    # reports that error (and still requested the scroll).
+    assert any("doc_id is empty" in error.value for error in at.error)
+
+
+def test_scroll_to_top_script_gates_retries_on_user_input() -> None:
+    """The verify script retries only until the user scrolls or types.
+
+    wheel/touchmove/keydown fire on real user input but never on a
+    programmatic scrollTo, so once the user starts scrolling the pending
+    retries become no-ops instead of yanking the page back to the top.
+    """
+    js = _module()._scroll_to_top_script(7)
+
+    assert js.startswith("<script>/* 7 */")
+    assert js.endswith("</script>")
+    assert "addEventListener('wheel',mark" in js
+    assert "addEventListener('touchmove',mark" in js
+    assert "addEventListener('keydown',mark" in js
+    assert "if(scrolled){return;}" in js
+    assert "setTimeout(go,2500)" in js
+    # Listeners are cleaned up after the retry window so repeated verifies
+    # do not stack handlers.
+    assert "removeEventListener('wheel',mark)" in js
+    assert "},3000);" in js
+
+
+def _load_first_item(at: Any) -> None:
+    """Select the first loadable item and click Load, in one rerun."""
+    load = next(sb for sb in at.selectbox if sb.label == "Load existing item")
+    load.set_value(load.options[1])
+    at.run()
+    next(b for b in at.button if b.label == "Load selected item").click().run()
+
+
+def test_apptest_save_uses_widget_value_edited_in_the_same_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit made in the same rerun as the Save click must be persisted.
+
+    Regression: ``on_click`` runs before the script body syncs widgets into the
+    session draft, so Save used to write the previous run's question text.
+    """
+    pytest.importorskip("streamlit")
+    source = json.dumps(_valid_item("qa_001")) + "\n"
+    at, dataset = _run_app(monkeypatch, tmp_path, source)
+    _load_first_item(at)
+
+    question = next(ta for ta in at.text_area if ta.label == "Question")
+    question.set_value("edited in the same rerun")
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+
+    assert not at.error
+    lines = [json.loads(line) for line in dataset.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["question"] == "edited in the same rerun"
+
+
+def test_apptest_verify_uses_widget_value_edited_in_the_same_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify must resolve the quote as edited, not the previous run's value."""
+    pytest.importorskip("streamlit")
+    item = {
+        **_valid_item("qa_001"),
+        "category": "single_fact",
+        "unanswerable": False,
+        "citations": [{"doc_id": "synthetic-doc", "page_num": 1, "evidence_quote": PAGE_TEXT}],
+    }
+    at, _ = _run_app(monkeypatch, tmp_path, json.dumps(item) + "\n")
+    _load_first_item(at)
+
+    # The stored quote resolves; confirm the happy path first.
+    verify = next(button for button in at.button if button.label == "Verify alignment")
+    verify.click().run()
+    assert any("page_end" in success.value for success in at.success)
+
+    # Same-rerun edit to a quote that does not exist must be caught.
+    quote = next(ta for ta in at.text_area if ta.label == "evidence_quote")
+    quote.set_value("this text is nowhere in the synthetic document")
+    verify = next(button for button in at.button if button.label == "Verify alignment")
+    verify.click().run()
+    assert any("quote not found" in error.value for error in at.error)
+
+
+def test_apptest_save_persists_citation_quote_edited_in_the_same_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edited citation quote must be what Save writes to the JSONL.
+
+    Regression: ``on_click`` runs before the script body syncs widgets, so
+    Save used to persist the previous run's quote.
+    """
+    pytest.importorskip("streamlit")
+    item = {
+        **_valid_item("qa_001"),
+        "category": "single_fact",
+        "unanswerable": False,
+        "citations": [
+            {"doc_id": "synthetic-doc", "page_num": 1, "evidence_quote": PAGE_TEXT}
+        ],
+    }
+    at, dataset = _run_app(monkeypatch, tmp_path, json.dumps(item) + "\n")
+    _load_first_item(at)
+
+    quote = next(ta for ta in at.text_area if ta.label == "evidence_quote")
+    quote.set_value("cybersecurity plan")
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+
+    assert not at.error
+    lines = [json.loads(line) for line in dataset.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["citations"][0]["evidence_quote"] == "cybersecurity plan"
+
+
+def test_apptest_category_change_in_the_same_rerun_as_save_is_honoured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Switching to unanswerable in the same rerun as Save must take effect."""
+    pytest.importorskip("streamlit")
+    at, dataset = _run_app(monkeypatch, tmp_path, "")
+
+    next(ti for ti in at.text_input if ti.label == "qa_id").set_value("qa_001")
+    next(ta for ta in at.text_area if ta.label == "Question").set_value("q")
+    next(ta for ta in at.text_area if ta.label == "Reference answer").set_value("a")
+    # Category is still the answerable default and the citation doc_id is empty;
+    # flipping to unanswerable in the same rerun must drop the citation demand.
+    category = next(sb for sb in at.selectbox if sb.label == "Category")
+    category.set_value("unanswerable")
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+
+    assert not at.error
+    lines = [json.loads(line) for line in dataset.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["unanswerable"] is True
+    assert lines[0]["citations"] == []
+
+
+def test_apptest_first_load_without_edits_shows_no_discard_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Loading a pristine draft must not warn about discarding changes."""
+    pytest.importorskip("streamlit")
+    source = json.dumps(_valid_item("qa_001")) + "\n" + json.dumps(_valid_item("qa_002")) + "\n"
+    at, _ = _run_app(monkeypatch, tmp_path, source)
+    _load_first_item(at)
+
+    assert not any("Discarded" in warning.value for warning in at.warning)
+
+
+def test_apptest_consecutive_loads_show_no_discard_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Loading one item then another, with no edits, must stay warning-free."""
+    pytest.importorskip("streamlit")
+    source = json.dumps(_valid_item("qa_001")) + "\n" + json.dumps(_valid_item("qa_002")) + "\n"
+    at, _ = _run_app(monkeypatch, tmp_path, source)
+    _load_first_item(at)
+
+    load = next(sb for sb in at.selectbox if sb.label == "Load existing item")
+    load.set_value("qa_002")
+    at.run()
+    next(b for b in at.button if b.label == "Load selected item").click().run()
+
+    assert not any("Discarded" in warning.value for warning in at.warning)
+
+
+def test_apptest_save_then_load_shows_no_discard_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a successful save resets the draft, loading must not warn."""
+    pytest.importorskip("streamlit")
+    source = json.dumps(_valid_item("qa_001")) + "\n"
+    at, dataset = _run_app(monkeypatch, tmp_path, source)
+
+    _fill_new_draft(at, "qa_002")
+    save = next(button for button in at.button if button.label == "Save item")
+    save.click().run()
+    assert not at.error
+    saved_ids = [
+        json.loads(line)["qa_id"]
+        for line in dataset.read_text(encoding="utf-8").splitlines()
+    ]
+    assert "qa_002" in saved_ids
+
+    load = next(sb for sb in at.selectbox if sb.label == "Load existing item")
+    load.set_value("qa_001")
+    at.run()
+    next(b for b in at.button if b.label == "Load selected item").click().run()
+
+    assert not any("Discarded" in warning.value for warning in at.warning)
+
+
+def test_apptest_load_after_a_real_edit_still_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A genuine unsaved edit must still trigger the discard warning."""
+    pytest.importorskip("streamlit")
+    source = json.dumps(_valid_item("qa_001")) + "\n" + json.dumps(_valid_item("qa_002")) + "\n"
+    at, _ = _run_app(monkeypatch, tmp_path, source)
+    _load_first_item(at)
+
+    question = next(ta for ta in at.text_area if ta.label == "Question")
+    question.set_value("a genuine unsaved edit")
+    load = next(sb for sb in at.selectbox if sb.label == "Load existing item")
+    load.set_value("qa_002")
+    at.run()
+    next(b for b in at.button if b.label == "Load selected item").click().run()
+
+    assert any("Discarded" in warning.value for warning in at.warning)

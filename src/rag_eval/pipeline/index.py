@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import sqlite3
 import tempfile
@@ -27,15 +26,16 @@ from pathlib import Path
 
 import numpy as np
 
+from rag_eval.atomic import atomic_temp_path
 from rag_eval.cache.sqlite_cache import SqliteCache
 from rag_eval.config import (
     EmbeddingsConfig,
     Settings,
     build_env,
     load_providers_config,
-    resolve_api_key,
+    make_api_key_resolver,
 )
-from rag_eval.ingest.models import CanonicalDocument
+from rag_eval.ingest.models import CanonicalDocument, load_canonical_document
 from rag_eval.pipeline.chunkers import chunk_documents
 from rag_eval.pipeline.models import (
     PIPELINE_VERSION,
@@ -150,8 +150,7 @@ def load_documents(docs_dir: str | Path) -> list[CanonicalDocument]:
     seen: dict[str, str] = {}
     for path in paths:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            document = CanonicalDocument.model_validate(payload)
+            document = load_canonical_document(path)
         except (ValueError, TypeError) as exc:
             raise IndexBuildError(f"invalid canonical document {path.name}: {exc}") from exc
         # Reject before chunking/embedding: duplicate IDs would produce
@@ -213,9 +212,7 @@ def default_embedder(
         client = EmbeddingClient(
             embeddings_config,
             cache,
-            api_key_resolver=lambda env_name: resolve_api_key(
-                env_name, settings, environ=env
-            ),
+            api_key_resolver=make_api_key_resolver(settings, environ=env),
         )
         # ``task_type=None`` lets the provider config supply the correct format
         # (Jina maps RETRIEVAL_DOCUMENT internally); do not hardcode one.
@@ -235,6 +232,11 @@ def _normalise_vectors(vectors: np.ndarray, dims: int, expected: int) -> np.ndar
         raise IndexBuildError(
             f"embedding matrix has {array.shape[0]} rows, expected {expected}"
         )
+    # A NaN/Inf row would normalise to NaN and be persisted to vectors.npy,
+    # poisoning every later dense query. The real EmbeddingClient already
+    # rejects non-finite vectors; this guards the injected-embedder seam.
+    if not np.all(np.isfinite(array)):
+        raise IndexBuildError("embedding matrix contains non-finite values (NaN/Inf)")
     norms = np.linalg.norm(array, axis=1, keepdims=True)
     return (array / np.maximum(norms, 1e-12)).astype(np.float32)
 
@@ -294,11 +296,9 @@ def _write_sqlite(path: Path, chunks: Sequence[Chunk]) -> None:
 
 
 def _save_vectors(path: Path, vectors: np.ndarray) -> None:
-    tmp = path.with_name(f"{path.name}.tmp")
     # Open explicitly: ``np.save`` would append ``.npy`` to a string path.
-    with open(tmp, "wb") as handle:
+    with atomic_temp_path(path) as tmp, open(tmp, "wb") as handle:
         np.save(handle, vectors)
-    os.replace(tmp, path)
 
 
 def _is_fresh(index_dir: Path, index_id: str, corpus_sha256: str) -> bool:

@@ -17,7 +17,11 @@ import httpx
 import numpy as np
 
 from rag_eval.cache.sqlite_cache import SqliteCache, sha256_text
-from rag_eval.config import EmbeddingProviderConfig, EmbeddingsConfig, resolve_api_key
+from rag_eval.config import (
+    EmbeddingProviderConfig,
+    EmbeddingsConfig,
+    make_api_key_resolver,
+)
 from rag_eval.providers.rate_limit import (
     TokenBucket,
     TokenBucketTPM,
@@ -359,7 +363,7 @@ class EmbeddingClient:
     ) -> None:
         self._config = config
         self._cache = cache
-        self._resolve_key = api_key_resolver or (lambda name: resolve_api_key(name))
+        self._resolve_key = api_key_resolver or make_api_key_resolver()
         self._backend_factory = backend_factory or (
             lambda name, cfg, key: _default_backend(name, cfg, key, transport)
         )

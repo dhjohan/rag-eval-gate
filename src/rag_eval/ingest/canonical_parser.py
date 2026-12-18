@@ -22,16 +22,15 @@ and the tokenizer is injectable.
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 import pdfplumber
 import pymupdf as fitz
 
+from rag_eval.atomic import atomic_write_text
 from rag_eval.ingest.models import CanonicalDocument, CanonicalPage
 
 TokenCounter = Callable[[str], int]
@@ -152,6 +151,14 @@ def parse_pdf(
         raise CanonicalParseError(f"failed to parse {pdf_path}: {exc}") from exc
 
     full_text, canonical_pages = _assemble_pages(page_texts, table_counts)
+    try:
+        token_count = counter(full_text)
+    except Exception as exc:
+        # The default cl100k_base counter fetches its BPE file on a cold cache;
+        # surface any failure as a clean parse error, not a raw traceback.
+        raise CanonicalParseError(
+            f"failed to count tokens for {pdf_path}: {exc}"
+        ) from exc
     return CanonicalDocument(
         doc_id=doc_id,
         title=title,
@@ -160,7 +167,7 @@ def parse_pdf(
         sha256=sha256,
         page_count=len(canonical_pages),
         table_count=sum(table_counts),
-        token_count=counter(full_text),
+        token_count=token_count,
         full_text=full_text,
         pages=canonical_pages,
     )
@@ -168,21 +175,11 @@ def parse_pdf(
 
 def write_canonical_document(document: CanonicalDocument, out_dir: str | Path) -> Path:
     """Write ``document`` to ``{out_dir}/{doc_id}.json`` atomically."""
-    directory = Path(out_dir)
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"{document.doc_id}.json"
-    tmp = target.with_name(f"{target.name}.tmp")
-    try:
-        tmp.write_text(
-            json.dumps(document.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        os.replace(tmp, target)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-    return target
+    target = Path(out_dir) / f"{document.doc_id}.json"
+    return atomic_write_text(
+        target,
+        json.dumps(document.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+    )
 
 
 # -- coordinate alignment ---------------------------------------------------
@@ -450,9 +447,13 @@ def _order_items(items: Sequence[_LayoutItem], page_width: float) -> list[_Layou
     if gutter is None:
         return sorted(items, key=_y_key)
 
+    # Bands are partitioned by each boundary's midpoint, so the boundaries must
+    # be sorted by midpoint (not by top edge). Sorting by y0 lets a tall
+    # full-width item's midpoint fall behind a later item's, which makes the
+    # bands overlap and the tail re-emit items already placed.
     full_width = sorted(
         (item for item in items if _is_full_width(item, gutter, page_width)),
-        key=_y_key,
+        key=lambda item: ((item.y0 + item.y1) / 2, item.y0, item.x0),
     )
     if not full_width:
         return _order_band(items, gutter)

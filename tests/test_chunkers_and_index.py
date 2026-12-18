@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -146,6 +147,13 @@ class _FakeEmbedder:
 class _ZeroEmbedder:
     def __call__(self, texts: Any) -> np.ndarray:
         return np.zeros((len(list(texts)), 64), dtype=np.float32)
+
+
+class _NaNEmbedder:
+    def __call__(self, texts: Any) -> np.ndarray:
+        matrix = np.zeros((len(list(texts)), 64), dtype=np.float32)
+        matrix[0, 0] = np.nan
+        return matrix
 
 
 class _FakeEncoding:
@@ -386,6 +394,88 @@ def test_c3_spans_and_raw_text_match_c2() -> None:
     assert [c.page_start for c in c2] == [c.page_start for c in c3]
 
 
+def test_c3_overlap_larger_than_budget_does_not_collapse_stride() -> None:
+    # A 200-token paragraph with overlap (40) above the C3 budget: the unclamped
+    # stride collapsed to 1 and emitted ~160 near-identical chunks. Clamping the
+    # overlap to half the budget keeps the stride meaningful.
+    paragraph = " ".join(f"w{index}" for index in range(200))
+    document = _build_document([f"# Section\n{paragraph}"])
+    config = ChunkConfig(
+        strategy="contextual_heading", max_tokens=50, overlap_tokens=40
+    )
+
+    chunks = chunk_contextual_heading(document, config, OfflineTokenizer())
+
+    assert len(chunks) < 30
+    for chunk in chunks:
+        _assert_invariant(document, chunk)
+        assert chunk.raw_text
+
+
+def test_oversized_heading_is_split_to_the_budget() -> None:
+    # A heading longer than the token budget must be split, not emitted whole.
+    heading = "# " + " ".join(f"h{index}" for index in range(60))
+    document = _build_document([heading])
+    config = ChunkConfig(strategy="structure_aware", max_tokens=20, overlap_tokens=5)
+
+    chunks = chunk_structure_aware(document, config, OfflineTokenizer())
+
+    tokenizer = OfflineTokenizer()
+    assert len(chunks) >= 3
+    for chunk in chunks:
+        _assert_invariant(document, chunk)
+        assert tokenizer.count(chunk.raw_text) <= 20
+
+
+def test_single_row_oversized_table_is_split() -> None:
+    # A one-row table has no data rows to split on; it must still respect
+    # hard_max_table_tokens via a token-window fallback.
+    row = "| " + " ".join(["x"] * 200) + " |"
+    document = _build_document([f"# Data\n{row}"])
+    config = ChunkConfig(
+        strategy="structure_aware",
+        max_tokens=50,
+        overlap_tokens=5,
+        hard_max_table_tokens=20,
+    )
+
+    chunks = chunk_structure_aware(document, config, OfflineTokenizer())
+
+    table_chunks = [chunk for chunk in chunks if chunk.section_path == "Data"]
+    tokenizer = OfflineTokenizer()
+    assert len(table_chunks) >= 2
+    for chunk in table_chunks:
+        _assert_invariant(document, chunk)
+        assert tokenizer.count(chunk.index_text) <= 20
+
+
+def test_context_prefix_bounds_deep_section_path() -> None:
+    # A deeply nested heading path is truncated from the front, keeping the
+    # deepest (most specific) components within a predictable prefix size.
+    document = _build_document(["# Scope\nBody."])
+    deep_path = " > ".join(f"SectionNumber{index}" for index in range(30))
+
+    prefix = _context_prefix(document, deep_path)
+
+    section_value = prefix.split("Section: ", 1)[1].rsplit("]", 1)[0]
+    assert len(section_value) <= 80
+    assert section_value.endswith("SectionNumber29")
+
+
+def test_context_prefix_bounds_single_long_heading_component() -> None:
+    # A single heading component longer than the whole budget must also be
+    # bounded; the multi-component test above does not exercise this path.
+    document = _build_document(["# Scope\nBody."])
+    long_heading = "Alpha bravo charlie delta echo foxtrot golf hotel " * 4
+    assert len(long_heading) > 80
+
+    prefix = _context_prefix(document, long_heading)
+
+    section_value = prefix.split("Section: ", 1)[1].rsplit("]", 1)[0]
+    assert len(section_value) <= 80
+    assert section_value == long_heading[-80:]
+
+
 # -- index id / corpus digest ------------------------------------------------
 
 
@@ -552,7 +642,9 @@ def test_build_index_writes_all_artifacts(tmp_path: Path) -> None:
 def test_sqlite_chunks_and_fts_are_populated(tmp_path: Path) -> None:
     result = _build(tmp_path)
 
-    with sqlite3.connect(result.index_dir / "index.sqlite") as connection:
+    # ``with sqlite3.connect(...)`` only manages the transaction; wrap in
+    # closing() so the connection is actually closed (no ResourceWarning).
+    with closing(sqlite3.connect(result.index_dir / "index.sqlite")) as connection:
         count = connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         assert count == result.chunk_count
 
@@ -604,6 +696,13 @@ def test_build_index_zero_vectors_stay_finite(tmp_path: Path) -> None:
     vectors = np.load(result.index_dir / "vectors.npy")
     assert np.all(np.isfinite(vectors))
     assert np.allclose(vectors, 0.0)
+
+
+def test_build_index_rejects_non_finite_vectors(tmp_path: Path) -> None:
+    # A NaN/Inf row must fail the build, not be normalised to NaN and persisted
+    # to vectors.npy (which would poison every later dense query).
+    with pytest.raises(IndexBuildError, match="non-finite"):
+        _build(tmp_path, embedder=_NaNEmbedder())
 
 
 def test_build_index_requires_documents(tmp_path: Path) -> None:

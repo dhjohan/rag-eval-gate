@@ -17,7 +17,11 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from rag_eval.cli import app
-from rag_eval.ingest.canonical_parser import parse_pdf, write_canonical_document
+from rag_eval.ingest.canonical_parser import (
+    CanonicalParseError,
+    parse_pdf,
+    write_canonical_document,
+)
 from rag_eval.ingest.manifest import CorpusDocument, sha256_file, write_corpus_config
 from rag_eval.ingest.models import CanonicalDocument, CanonicalPage
 
@@ -133,6 +137,55 @@ def test_indented_bullets_are_not_split_into_columns(tmp_path: Path) -> None:
 
     positions = [text.index(word) for word in ["First", "Second", "Third", "Fourth"]]
     assert positions == sorted(positions)
+
+
+def test_order_items_emits_each_item_once_when_full_width_midpoints_cross() -> None:
+    # Tall two-column items plus a full-width TABLE (midpoint 250) and a
+    # full-width HEADING (midpoint 120) overlap. Sorting the band boundaries by
+    # top edge (y0) put TABLE first; the non-monotonic midpoints then made the
+    # tail re-emit L1/R1. Sorting by midpoint partitions the page cleanly.
+    from rag_eval.ingest.canonical_parser import _LayoutItem, _order_items
+
+    def item(x0: float, y0: float, x1: float, y1: float, text: str) -> _LayoutItem:
+        return _LayoutItem(x0, y0, x1, y1, text, "text")
+
+    items = [
+        item(0, 0, 100, 300, "L1"),
+        item(0, 310, 100, 320, "L2"),
+        item(300, 0, 400, 300, "R1"),
+        item(300, 310, 400, 320, "R2"),
+        item(0, 100, 600, 400, "TABLE"),
+        item(0, 110, 600, 130, "HEADING"),
+    ]
+    ordered = [entry.text for entry in _order_items(items, 612)]
+
+    assert len(ordered) == len(items)
+    assert len(set(ordered)) == len(items)
+    assert set(ordered) == {"L1", "L2", "R1", "R2", "TABLE", "HEADING"}
+
+
+def test_parse_wraps_token_counter_failure(tmp_path: Path) -> None:
+    # A token counter that fails (e.g. a cold cl100k_base cache with no network)
+    # must surface as a clean CanonicalParseError, not a raw exception escaping
+    # the CLI's error guard.
+    path = tmp_path / "counter.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=600)
+    page.insert_text(fitz.Point(72, 100), "Hello", fontsize=11)
+    doc.save(path)
+    doc.close()
+
+    def boom(_text: str) -> int:
+        raise RuntimeError("tiktoken cache miss")
+
+    with pytest.raises(CanonicalParseError, match="failed to count tokens"):
+        parse_pdf(
+            path,
+            doc_id="test-doc",
+            title="Test",
+            sha256=SHA,
+            token_counter=boom,
+        )
 
 
 # -- tables -----------------------------------------------------------------
@@ -398,6 +451,28 @@ def test_model_rejects_first_page_not_at_zero() -> None:
         CanonicalDocument.model_validate(payload)
 
 
+def test_model_rejects_two_char_separator_that_is_not_newlines() -> None:
+    # The gap is two characters (so the old "+2" check passed) but not '\n\n';
+    # consumers that rebuild text by joining the page slices would get a
+    # different string than full_text.
+    payload = _tiled_payload()
+    payload["full_text"] = "alphaXYomega"
+    payload["pages"][1].update(start_char=7, end_char=12, text="omega")
+
+    with pytest.raises(ValidationError, match="separator"):
+        CanonicalDocument.model_validate(payload)
+
+
+def test_model_rejects_lone_surrogate_in_full_text() -> None:
+    # A lone surrogate is a legal Python str but fails .encode("utf-8"), which
+    # corpus_digest and the tokenizer rely on; it must be a validation error.
+    payload = _tiled_payload()
+    payload["full_text"] = "alpha\ud800omega"
+
+    with pytest.raises(ValidationError, match="UTF-8 encodable"):
+        CanonicalDocument.model_validate(payload)
+
+
 # -- CLI --------------------------------------------------------------------
 
 
@@ -548,6 +623,34 @@ def test_cli_parse_fails_without_manifest(tmp_path: Path) -> None:
 
     assert result.exit_code == 1
     assert "manifest not found" in _combined_output(result)
+
+
+def test_cli_parse_rejects_non_object_manifest(tmp_path: Path) -> None:
+    # Valid JSON that is not an object used to raise AttributeError from
+    # payload.get, escaping the error guard as a traceback.
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("[1, 2, 3]", encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        ["corpus", "parse", "--manifest", str(manifest), "--out-dir", str(tmp_path / "out")],
+    )
+
+    assert result.exit_code == 1
+    output = _combined_output(result)
+    assert "invalid manifest" in output
+    assert "AttributeError" not in output
+
+
+def test_cli_parse_rejects_non_list_documents(tmp_path: Path) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"documents": {"a": 1}}), encoding="utf-8")
+    result = CliRunner().invoke(
+        app,
+        ["corpus", "parse", "--manifest", str(manifest), "--out-dir", str(tmp_path / "out")],
+    )
+
+    assert result.exit_code == 1
+    assert "invalid manifest" in _combined_output(result)
 
 
 def _write_canonical(directory: Path, doc_id: str, token_count: int) -> None:

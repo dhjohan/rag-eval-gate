@@ -10,12 +10,12 @@ and overlap-free with the parser's ``'\n\n'`` page separator.
 
 from __future__ import annotations
 
-import re
+import json
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-DOC_ID_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+from rag_eval.identifiers import normalize_doc_id, normalize_sha256
 
 
 class CanonicalPage(BaseModel):
@@ -55,18 +55,28 @@ class CanonicalDocument(BaseModel):
     @field_validator("doc_id")
     @classmethod
     def _valid_doc_id(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not DOC_ID_PATTERN.match(cleaned):
-            raise ValueError("doc_id must be a lowercase slug such as 'fda-ai-ml-action-plan'")
-        return cleaned
+        return normalize_doc_id(value)
 
     @field_validator("sha256")
     @classmethod
     def _valid_sha256(cls, value: str) -> str:
-        cleaned = value.strip().lower()
-        if not SHA256_PATTERN.match(cleaned):
-            raise ValueError("sha256 must be 64 hexadecimal characters")
-        return cleaned
+        return normalize_sha256(value)
+
+    @field_validator("full_text")
+    @classmethod
+    def _utf8_encodable(cls, value: str) -> str:
+        # Lone surrogates (e.g. "\ud800") are legal Python str but raise on
+        # .encode("utf-8"), which corpus_digest and the tokenizer rely on.
+        # Reject them at the boundary so the failure is a validation error
+        # rather than a UnicodeEncodeError deep inside the index build.
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                "full_text contains a character that is not UTF-8 encodable "
+                "(lone surrogate?)"
+            ) from exc
+        return value
 
     @model_validator(mode="after")
     def _invariants(self) -> CanonicalDocument:
@@ -111,11 +121,16 @@ class CanonicalDocument(BaseModel):
                     f"first page must start at char 0, got {self.pages[0].start_char}"
                 )
             for previous, page in zip(self.pages, self.pages[1:], strict=False):
-                if page.start_char != previous.end_char + 2:
+                # The gap must be exactly the '\n\n' separator, not merely two
+                # characters: any other content between pages would be invisible
+                # to consumers that rebuild text by joining the page slices.
+                gap = self.full_text[previous.end_char : page.start_char]
+                if gap != "\n\n":
                     raise ValueError(
                         f"pages must be joined by exactly the '\\n\\n' separator: "
                         f"page {previous.page_num} ends at char {previous.end_char} "
-                        f"but page {page.page_num} starts at char {page.start_char}"
+                        f"but page {page.page_num} starts at char {page.start_char} "
+                        f"(found {gap!r})"
                     )
             if self.pages[-1].end_char != len(self.full_text):
                 raise ValueError(
@@ -125,4 +140,10 @@ class CanonicalDocument(BaseModel):
         return self
 
 
-__all__ = ["CanonicalDocument", "CanonicalPage"]
+def load_canonical_document(path: str | Path) -> CanonicalDocument:
+    """Parse one canonical JSON file, raising ``ValueError``/``OSError``."""
+    target = Path(path)
+    return CanonicalDocument.model_validate(json.loads(target.read_text(encoding="utf-8")))
+
+
+__all__ = ["CanonicalDocument", "CanonicalPage", "load_canonical_document"]

@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from rag_eval.config import RerankConfig, resolve_api_key
+from rag_eval.config import RerankConfig, make_api_key_resolver
 from rag_eval.providers.rate_limit import compute_backoff, parse_retry_after
 
 
@@ -44,7 +44,7 @@ class Reranker:
         rng: random.Random | None = None,
     ) -> None:
         self._config = config
-        self._resolve_key = api_key_resolver or (lambda name: resolve_api_key(name))
+        self._resolve_key = api_key_resolver or make_api_key_resolver()
         self._client = client or httpx.Client(transport=transport)
         self._owns_client = client is None
         self._max_retries = max_retries

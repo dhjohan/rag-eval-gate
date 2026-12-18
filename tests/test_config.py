@@ -10,6 +10,7 @@ from rag_eval.config import (
     LLMConfig,
     expand_env,
     load_providers_config,
+    make_api_key_resolver,
 )
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "providers.yaml"
@@ -90,6 +91,80 @@ def test_expand_env_reports_missing_variables() -> None:
     assert missing == ("B",)
 
 
+def test_expand_env_reports_lower_case_placeholder_as_unresolved() -> None:
+    # A lower/mixed-case placeholder must be flagged, not silently left literal.
+    value, missing = expand_env("https://api.${myHost}/v1", {})
+    assert value == "https://api.${myHost}/v1"
+    assert missing == ("myHost",)
+
+
+_MINIMAL_CONFIG = """\
+schema_version: 1
+llm:
+  order: [a]
+  providers:
+    a:
+      base_url: https://a.test/v1
+      model: test/model
+      api_key_env: TEST_API_KEY
+embeddings:
+  order: [e]
+  providers:
+    e:
+      base_url: https://e.test/v1
+      model: test/embed
+      api_key_env: TEST_API_KEY
+      dims: 768
+rerank:
+  base_url: https://r.test/v1
+  api_key_env: TEST_API_KEY
+"""
+
+
+def test_plaintext_base_url_rejected_despite_unrelated_unresolved_var(
+    tmp_path: Path,
+) -> None:
+    # An unresolved variable in extra_headers must not license an http base_url.
+    body = """\
+schema_version: 1
+llm:
+  order: [a]
+  providers:
+    a:
+      base_url: http://insecure.test/v1
+      model: test/model
+      api_key_env: TEST_API_KEY
+      extra_headers:
+        X-Token: ${MISSING_TOKEN}
+embeddings:
+  order: [e]
+  providers:
+    e:
+      base_url: https://e.test/v1
+      model: test/embed
+      api_key_env: TEST_API_KEY
+      dims: 768
+rerank:
+  base_url: https://r.test/v1
+  api_key_env: TEST_API_KEY
+"""
+    path = _write(tmp_path, body)
+    with pytest.raises(ConfigError, match="https"):
+        load_providers_config(path, env={})
+
+
+@pytest.mark.parametrize("bad_version", ["2", "true", "'1.0'"])
+def test_unsupported_schema_version_is_rejected(
+    tmp_path: Path, bad_version: str
+) -> None:
+    body = _MINIMAL_CONFIG.replace(
+        "schema_version: 1", f"schema_version: {bad_version}"
+    )
+    path = _write(tmp_path, body)
+    with pytest.raises(ConfigError, match="schema_version"):
+        load_providers_config(path, env={})
+
+
 def test_order_referencing_unknown_provider_is_rejected(provider: Any) -> None:
     with pytest.raises(ValueError, match="unknown providers"):
         LLMConfig.model_validate(
@@ -151,3 +226,10 @@ def test_malformed_yaml_raises_config_error(tmp_path: Path) -> None:
     path = _write(tmp_path, "llm: [unclosed\n")
     with pytest.raises(ConfigError, match="invalid YAML"):
         load_providers_config(path, env={})
+
+
+def test_make_api_key_resolver_binds_environment() -> None:
+    resolver = make_api_key_resolver(environ={"MY_KEY": "  secret  "})
+
+    assert resolver("MY_KEY") == "secret"
+    assert resolver("MISSING_KEY") is None
