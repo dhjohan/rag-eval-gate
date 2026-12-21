@@ -28,6 +28,9 @@ class ChunkConfig(BaseModel):
     strategy: Strategy
     max_tokens: int = Field(default=450, ge=1)
     overlap_tokens: int = Field(default=64, ge=0)
+    # Best effort: when a table's header alone exceeds this cap, the whole
+    # header row is emitted and ``index_text`` is over the cap. Rows are never
+    # dropped or reordered; only the cap is not met.
     hard_max_table_tokens: int = Field(default=900, ge=1)
 
     @model_validator(mode="after")

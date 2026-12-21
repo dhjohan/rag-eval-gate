@@ -156,7 +156,7 @@ def load_documents(docs_dir: str | Path) -> dict[str, CanonicalDocument]:
     for path in sorted(directory.glob("*.json")):
         try:
             document = load_canonical_document(path)
-        except (ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError) as exc:
             raise DatasetError(f"invalid canonical document {path.name}: {exc}") from exc
         previous = sources.get(document.doc_id)
         if previous is not None:
@@ -388,6 +388,12 @@ def resolve_citation(
 
     quote = anchor.evidence_quote
     digest = _doc_text_sha256(document)
+    if anchor.doc_text_sha256 is not None and anchor.doc_text_sha256.lower() != digest:
+        raise CitationError(
+            "document changed since the annotation was made "
+            f"(expected sha256 {anchor.doc_text_sha256[:12]}…, found {digest[:12]}…); "
+            "re-validate against the current corpus"
+        )
     page_text = document.full_text[page.start_char : page.end_char]
     page_length = page.end_char - page.start_char
 

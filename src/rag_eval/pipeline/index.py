@@ -151,7 +151,7 @@ def load_documents(docs_dir: str | Path) -> list[CanonicalDocument]:
     for path in paths:
         try:
             document = load_canonical_document(path)
-        except (ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError) as exc:
             raise IndexBuildError(f"invalid canonical document {path.name}: {exc}") from exc
         # Reject before chunking/embedding: duplicate IDs would produce
         # identical chunk IDs and only fail later at SQLite insert time.
@@ -238,7 +238,12 @@ def _normalise_vectors(vectors: np.ndarray, dims: int, expected: int) -> np.ndar
     if not np.all(np.isfinite(array)):
         raise IndexBuildError("embedding matrix contains non-finite values (NaN/Inf)")
     norms = np.linalg.norm(array, axis=1, keepdims=True)
-    return (array / np.maximum(norms, 1e-12)).astype(np.float32)
+    # A zero-norm row would be persisted as a silent all-zero vector, which is
+    # unrankable by dense search; reject it instead so the failure is loud.
+    zero = np.flatnonzero(norms.ravel() <= 0.0)
+    if zero.size:
+        raise IndexBuildError(f"embedding matrix row {zero[0]} is the zero vector")
+    return (array / norms).astype(np.float32)
 
 
 def _write_sqlite(path: Path, chunks: Sequence[Chunk]) -> None:

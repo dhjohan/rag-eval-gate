@@ -415,6 +415,46 @@ def test_load_documents_rejects_duplicate_doc_id_naming_both_files(
     assert "zzz_duplicate.json" in message
 
 
+def test_resolve_citation_rejects_stale_document_digest() -> None:
+    document = _build_document([PAGE_1])
+    stale = CitationAnchor(
+        doc_id="synthetic-doc",
+        page_num=1,
+        evidence_quote="cybersecurity plan",
+        doc_text_sha256="f" * 64,
+    )
+
+    with pytest.raises(CitationError, match="document changed since the annotation was made"):
+        resolve_citation(stale, {"synthetic-doc": document})
+
+
+def test_resolve_citation_accepts_matching_document_digest() -> None:
+    document = _build_document([PAGE_1])
+    first = resolve_citation(_anchor(1, "cybersecurity plan"), {"synthetic-doc": document})
+    again = resolve_citation(first, {"synthetic-doc": document})
+
+    assert again == first
+
+
+def test_load_documents_wraps_os_error_on_unreadable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs_dir = tmp_path / "docs"
+    _write_document(docs_dir, _build_document([PAGE_1]))
+
+    def unreadable(path: Path) -> Any:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(
+        "rag_eval.evals.dataset_validator.load_canonical_document", unreadable
+    )
+
+    with pytest.raises(
+        DatasetError, match=r"invalid canonical document synthetic-doc\.json"
+    ):
+        load_documents(docs_dir)
+
+
 def test_load_documents_keys_documents_by_doc_id(tmp_path: Path) -> None:
     docs_dir = tmp_path / "docs"
     _write_document(docs_dir, _build_document([PAGE_1], doc_id="doc-a"))
