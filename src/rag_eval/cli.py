@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import TypeGuard
 
@@ -469,9 +470,9 @@ def corpus_parse(
     verified_ids = {entry.doc_id for entry in verified}
     try:
         if out_dir.is_dir():
-            # Removed or newly unverified documents must not survive as inputs to
-            # a later index build. Current verified outputs are removed immediately
-            # before their replacement parse below.
+            # Documents that left the verified set must not survive as inputs to
+            # a later index build. Verified documents are replaced atomically by
+            # the parse below (or removed on failure), so no removal is needed here.
             for stale in out_dir.glob("*.json"):
                 if stale.stem not in verified_ids:
                     stale.unlink()
@@ -487,18 +488,18 @@ def corpus_parse(
         typer.secho("WARN  no verified documents in the manifest", fg=typer.colors.YELLOW)
         return
 
+    def _remove_stale(target: Path) -> None:
+        # Stale canonical output must never survive a failed parse: it would be
+        # served by later index builds and citations could resolve against
+        # text that no longer exists. Removing is best-effort; the real error
+        # is already reported in the row above.
+        with suppress(OSError):
+            target.unlink(missing_ok=True)
+
     rows: list[tuple[str, str, str, str, str]] = []
     failures = 0
     for entry in verified:
-        try:
-            (out_dir / f"{entry.doc_id}.json").unlink(missing_ok=True)
-        except OSError as exc:
-            typer.secho(
-                f"FAIL  cannot replace stale canonical document for {entry.doc_id}: {exc}",
-                fg=typer.colors.RED,
-                err=True,
-            )
-            raise typer.Exit(code=1) from None
+        target = out_dir / f"{entry.doc_id}.json"
 
         pdf_path = Path(entry.local_path)
         if not pdf_path.is_file():
@@ -507,12 +508,20 @@ def corpus_parse(
                 pdf_path = fallback
         if not pdf_path.is_file():
             rows.append((entry.doc_id, "-", "-", "-", "missing file"))
+            _remove_stale(target)
             failures += 1
             continue
 
-        actual_sha256 = sha256_file(pdf_path)
+        try:
+            actual_sha256 = sha256_file(pdf_path)
+        except OSError as exc:
+            rows.append((entry.doc_id, "-", "-", "-", f"unreadable file: {exc}"))
+            _remove_stale(target)
+            failures += 1
+            continue
         if entry.sha256 is not None and actual_sha256 != entry.sha256:
             rows.append((entry.doc_id, "-", "-", "-", "sha256 mismatch"))
+            _remove_stale(target)
             failures += 1
             continue
 
@@ -537,17 +546,25 @@ def corpus_parse(
             )
         except CanonicalParseError as exc:
             rows.append((entry.doc_id, "-", "-", "-", f"parse failed: {exc}"))
+            _remove_stale(target)
             failures += 1
             continue
 
-        target = write_canonical_document(document, out_dir)
+        try:
+            written = write_canonical_document(document, out_dir)
+        except OSError as exc:
+            rows.append((entry.doc_id, "-", "-", "-", f"write failed: {exc}"))
+            _remove_stale(target)
+            failures += 1
+            continue
+
         rows.append(
             (
                 document.doc_id,
                 str(document.page_count),
                 str(document.table_count),
                 f"{document.token_count:,}",
-                f"parsed -> {target.name}",
+                f"parsed -> {written.name}",
             )
         )
 
@@ -558,7 +575,14 @@ def corpus_parse(
     table.add_column("tokens", justify="right", no_wrap=True)
     table.add_column("result", overflow="fold")
     for doc_id, pages, tables, tokens, result in rows:
-        style = "red" if result.startswith(("missing", "sha256", "parse failed")) else "green"
+        failed_prefixes = (
+            "missing",
+            "sha256",
+            "parse failed",
+            "unreadable",
+            "write failed",
+        )
+        style = "red" if result.startswith(failed_prefixes) else "green"
         table.add_row(doc_id, pages, tables, tokens, Text(result, style=style))
     Console().print(table)
     typer.echo("")
@@ -604,7 +628,7 @@ def corpus_stats(
             document = CanonicalDocument.model_validate(
                 json.loads(path.read_text(encoding="utf-8"))
             )
-        except (ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             typer.secho(f"WARN  skipping {path.name}: {exc}", fg=typer.colors.YELLOW)
             skipped += 1
             continue
