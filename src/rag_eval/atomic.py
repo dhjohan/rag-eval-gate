@@ -10,9 +10,28 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+
+
+def replace_with_retry(src: Path, dst: Path, *, attempts: int = 5) -> None:
+    """Publish ``src`` to ``dst``, retrying transient Windows locks.
+
+    Windows keeps the target open briefly after a reader touches it (AV scans,
+    console processes), so ``os.replace`` can fail with ``PermissionError`` on
+    the first attempt. A short linear retry absorbs the usual case; if nothing
+    works, the error propagates and the caller's tmp file is unlinked.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def unique_temp_path(target: str | Path) -> Path:
@@ -37,7 +56,7 @@ def atomic_temp_path(target: str | Path) -> Iterator[Path]:
     tmp = unique_temp_path(path)
     try:
         yield tmp
-        os.replace(tmp, path)
+        replace_with_retry(tmp, path)
     finally:
         with suppress(OSError):
             tmp.unlink(missing_ok=True)
@@ -60,11 +79,11 @@ def atomic_write_text(
     try:
         with os.fdopen(fd, "w", encoding=encoding, newline=newline) as handle:
             handle.write(text)
-        os.replace(tmp, path)
+        replace_with_retry(tmp, path)
     finally:
         with suppress(OSError):
             tmp.unlink(missing_ok=True)
     return path
 
 
-__all__ = ["atomic_temp_path", "atomic_write_text", "unique_temp_path"]
+__all__ = ["atomic_temp_path", "atomic_write_text", "replace_with_retry", "unique_temp_path"]
