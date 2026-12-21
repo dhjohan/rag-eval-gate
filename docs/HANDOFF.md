@@ -20,7 +20,7 @@ without re-discovering state. Read in this order:
 | Current work branch | `fix/review-hardening`, **stacked on `feat/golden-qa`** (`75948bf`), i.e. includes the golden-qa dataset commit |
 | Backup branch | local `backup/fix-review-hardening` (pre-rebuild tip `b5c75c0`, safe to ignore/delete once branch is reviewed) |
 | Open PRs | **#28** `chore/ci-matrix-and-docs` — checks pass, **BLOCKED pending human review**; **#29** `feat/golden-qa` — **draft**, CLEAN |
-| New PR | `fix/review-hardening` opened as a **stacked PR against `feat/golden-qa`** (retarget to `main` after #29 merges). Check `gh pr list` for the number |
+| New PR | **#30** `fix/review-hardening` — opened as a **stacked PR against `feat/golden-qa`** (retarget to `main` after #29 merges) |
 | Working tree | clean after this handoff (ignored derived eval files + data dirs are expected) |
 | Test suite | **439 passed** offline (`pytest -q`); `ruff` and `mypy` clean (45 files) |
 | Corpus | 30 verified PDFs (~941 pages, 2,531,068 chars, 212 tables, 515,956 tokens); 30 canonical docs |
