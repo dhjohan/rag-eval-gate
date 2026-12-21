@@ -608,14 +608,14 @@ def _parse_structured(text: str, response_model: type[BaseModel]) -> BaseModel:
         flags=re.DOTALL | re.IGNORECASE,
     )
     # Some models omit the opening tag and only emit a closing one; drop the
-    # reasoning prefix in that case.
-    cleaned = re.sub(
-        r"^.*?</think>",
-        "",
-        cleaned,
-        count=1,
-        flags=re.DOTALL | re.IGNORECASE,
-    ).strip()
+    # reasoning prefix in that case. Only strip when the prefix carries no
+    # JSON object: a literal "</think>" inside the JSON payload must not
+    # cause the prefix to be discarded.
+    closing = re.search(r"</think>", cleaned, flags=re.IGNORECASE)
+    if closing:
+        prefix, suffix = cleaned[: closing.start()], cleaned[closing.end():]
+        if "{" not in prefix:
+            cleaned = suffix.strip()
 
     fence = re.search(
         r"```(?:[A-Za-z0-9_-]+)?\s*(.*?)\s*```",

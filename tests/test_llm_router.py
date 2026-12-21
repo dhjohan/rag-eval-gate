@@ -13,7 +13,12 @@ from pydantic import BaseModel
 
 from rag_eval.cache.sqlite_cache import SqliteCache
 from rag_eval.config import LLMConfig
-from rag_eval.providers.llm import AllProvidersFailed, LLMRouter, _strict_json_schema
+from rag_eval.providers.llm import (
+    AllProvidersFailed,
+    LLMRouter,
+    _parse_structured,
+    _strict_json_schema,
+)
 
 
 class Verdict(BaseModel):
@@ -1003,6 +1008,18 @@ def test_strict_schema_normalises_properties_named_like_metadata_keywords() -> N
     assert enum_def["additionalProperties"] is False
     assert enum_def["required"] == ["y"]
     assert normalised["additionalProperties"] is False
+
+
+def test_parse_structured_keeps_literal_closing_think_tag_in_json_string() -> None:
+    # A model that emits a real JSON string containing "</think>" must not have
+    # its payload truncated at that tag.
+    payload = json.dumps({"score": 5, "reason": "literal </think> inside text"})
+
+    parsed = _parse_structured(payload, Verdict)
+
+    assert isinstance(parsed, Verdict)
+    assert parsed.score == 5
+    assert parsed.reason == "literal </think> inside text"
 
 
 def test_strict_schema_keeps_metadata_keywords_as_data_at_schema_level() -> None:

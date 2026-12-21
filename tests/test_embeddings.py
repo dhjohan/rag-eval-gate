@@ -512,6 +512,46 @@ def test_google_backend_receives_configured_timeout(
     assert backend.timeout_s == 17
 
 
+def test_google_backend_receives_configured_base_url(
+    embedding_provider: Callable[..., dict[str, Any]],
+) -> None:
+    cfg = EmbeddingProviderConfig.model_validate(
+        embedding_provider(base_url="https://g.test/v1")
+    )
+    backend = _default_backend("google", cfg, "key", None)
+
+    assert isinstance(backend, GoogleEmbeddingBackend)
+    assert backend.base_url == "https://g.test/v1"
+
+
+def test_google_backend_forwards_base_url_into_http_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import google.genai as genai
+
+    captured: dict[str, Any] = {}
+
+    class _FakeClient:
+        models = None
+
+        def __init__(self, *, api_key: str, http_options: Any) -> None:
+            captured["api_key"] = api_key
+            captured["http_options"] = http_options
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+    backend = GoogleEmbeddingBackend(
+        api_key="secret",
+        model="gemini-embedding-2",
+        dims=DIMS,
+        base_url="https://g.test/v1",
+    )
+
+    backend._get_client()
+
+    assert captured["api_key"] == "secret"
+    assert captured["http_options"].base_url == "https://g.test/v1"
+
+
 def test_normalise_rejects_non_numeric_vector() -> None:
     with pytest.raises(EmbeddingError, match="not numeric"):
         _normalise(["not", "a", "number"], 3)  # type: ignore

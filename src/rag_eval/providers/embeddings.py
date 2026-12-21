@@ -149,12 +149,14 @@ class GoogleEmbeddingBackend:
         model: str,
         dims: int,
         timeout_s: float = 60.0,
+        base_url: str | None = None,
         client: Any | None = None,
     ) -> None:
         self._api_key = api_key
         self.model = model
         self.dims = dims
         self.timeout_s = timeout_s
+        self.base_url = base_url
         self._client = client
         self._owns_client = client is None
 
@@ -177,7 +179,10 @@ class GoogleEmbeddingBackend:
 
             self._client = genai.Client(
                 api_key=self._api_key,
-                http_options=types.HttpOptions(timeout=int(self.timeout_s * 1000)),
+                http_options=types.HttpOptions(
+                    timeout=int(self.timeout_s * 1000),
+                    base_url=self.base_url,
+                ),
             )
         return self._client
 
@@ -617,6 +622,7 @@ def _default_backend(
             model=cfg.model,
             dims=cfg.dims,
             timeout_s=cfg.timeout_s,
+            base_url=cfg.base_url,
         )
     if model.startswith("jina-"):
         return JinaEmbeddingBackend(
