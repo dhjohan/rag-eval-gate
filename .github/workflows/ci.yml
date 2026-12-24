@@ -38,7 +38,7 @@ jobs:
 
       - name: Guard against banned heavy dependencies
         run: |
-          if uv pip list | grep -Eiq '^(torch|onnxruntime|transformers|sentence-transformers|spacy|docling|marker|unstructured|easyocr|ollama|ragas|deepeval)[[:space:]]'; then
+          if uv pip list | grep -Eiq '^(torch|onnxruntime|transformers|sentence-transformers|spacy|docling|marker|unstructured|easyocr|ollama|ragas|deepeval|fastembed)[[:space:]]'; then
             echo "::error::Banned heavy dependency detected"
             exit 1
           fi
@@ -60,6 +60,13 @@ jobs:
 
       - name: Install dependencies with the ui extra
         run: uv sync --frozen --extra ui
+
+      - name: Guard against banned heavy dependencies
+        run: |
+          if uv pip list | grep -Eiq '^(torch|onnxruntime|transformers|sentence-transformers|spacy|docling|marker|unstructured|easyocr|ollama|ragas|deepeval|fastembed)[[:space:]]'; then
+            echo "::error::Banned heavy dependency detected"
+            exit 1
+          fi
 
       - name: Annotator app tests (streamlit AppTest)
         run: uv run pytest -q tests/test_annotator_app.py
