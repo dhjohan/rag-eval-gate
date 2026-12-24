@@ -270,8 +270,13 @@ def _live_probe(
     env: dict[str, str],
 ) -> None:
     resolver = make_api_key_resolver(settings, environ=env)
+    # The live embedding probe must always hit the network; a persistent cache
+    # would replay a previous vector and mask revoked keys or endpoint errors.
+    cache_path: str | Path = (
+        ":memory:" if target == "embedding" else settings.rag_eval_cache_path
+    )
 
-    with SqliteCache(settings.rag_eval_cache_path) as cache:
+    with SqliteCache(cache_path) as cache:
         try:
             if target == "embedding":
                 client = EmbeddingClient(providers.embeddings, cache, api_key_resolver=resolver)
