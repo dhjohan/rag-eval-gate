@@ -714,3 +714,11 @@ the tracked `docs/` files are canonical. `docs/HANDOFF.md` and
 accepted-risk note for the open `pillow` Dependabot alert (no patched release;
 the vulnerable `ImageMath` path is never used).
 
+Same-day follow-ups merged after that batch: PR #35 (`ceb8791`,
+`chore/docs-audit-refresh` — the docs refresh above) and PR #36 (`8d43ac5`,
+`fix/embedding-failure-semantics` — deterministic embedding failures fail over
+without retrying; `MIN_PER_DOC` exported, coverage messages pluralized).
+Post-merge verification on `main` (`8d43ac5`): `ruff` and `mypy` clean;
+`pytest -q` **493 passed**; ResourceWarning-clean; 26 annotator UI tests;
+GitHub CI green.
+
