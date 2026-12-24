@@ -174,6 +174,8 @@ class LLMConfig(_StrictModel):
             raise ValueError(f"enabled providers missing from llm.order: {orphans}")
         if not self.ordered_providers:
             raise ValueError("no enabled llm providers")
+        if self.backoff_cap_s < self.backoff_base_s:
+            raise ValueError("llm.backoff_cap_s must be >= backoff_base_s")
         return self
 
     @property
@@ -187,12 +189,23 @@ class EmbeddingProviderConfig(_HttpProvider):
     model: str = Field(min_length=1)
     dims: int = Field(default=768, ge=64, le=3072)
     task_type: str | None = None
+    api_version: str | None = None
     rpm: int | None = Field(
         default=None, ge=1, description="Requests-per-minute budget for this provider"
     )
     tpm: int | None = Field(
         default=None, ge=1, description="Tokens-per-minute budget for this provider"
     )
+
+    @field_validator("api_version")
+    @classmethod
+    def _clean_api_version(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().strip("/")
+        if not cleaned or "/" in cleaned:
+            raise ValueError("api_version must be a single version segment (e.g. 'v1beta')")
+        return cleaned
 
 
 class EmbeddingsConfig(_StrictModel):
@@ -303,9 +316,11 @@ def resolve_api_key(
 ) -> str | None:
     """Resolve a provider key, returning ``None`` when it is absent or blank."""
     env = environ if environ is not None else os.environ
-    value = env.get(env_name)
-    if value is not None and value.strip():
-        return value.strip()
+    if env_name in env:
+        # An explicitly present blank override wins over settings; only fall
+        # back to settings when the environment does not mention the variable.
+        value = env[env_name]
+        return value.strip() if value and value.strip() else None
     if settings is not None:
         fallback = getattr(settings, env_name.lower(), None)
         if isinstance(fallback, str) and fallback.strip():
@@ -364,7 +379,11 @@ def load_providers_config(
         raise ConfigError(f"provider config not found: {config_path}")
 
     try:
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        text = config_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"cannot read provider config {config_path}: {exc}") from exc
+    try:
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:  # pragma: no cover - exercised via a temp file
         raise ConfigError(f"invalid YAML in {config_path}: {exc}") from exc
     if not isinstance(raw, dict):

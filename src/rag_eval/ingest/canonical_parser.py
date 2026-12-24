@@ -445,7 +445,12 @@ def _is_full_width(item: _LayoutItem, gutter: float, page_width: float) -> bool:
 
 def _order_band(items: Sequence[_LayoutItem], gutter: float) -> list[_LayoutItem]:
     left = sorted((item for item in items if item.x1 <= gutter), key=_y_key)
-    right = sorted((item for item in items if item.x0 >= gutter), key=_y_key)
+    # Exclude zero-width items already claimed by ``left`` so a boundary item
+    # is emitted exactly once instead of appearing in both columns.
+    right = sorted(
+        (item for item in items if item.x0 >= gutter and item.x1 > gutter),
+        key=_y_key,
+    )
     straddling = sorted(
         (item for item in items if item.x0 < gutter < item.x1), key=_y_key
     )

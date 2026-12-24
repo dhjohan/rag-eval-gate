@@ -436,6 +436,33 @@ def test_resolve_citation_accepts_matching_document_digest() -> None:
     assert again == first
 
 
+def test_load_golden_qa_wraps_read_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "golden.jsonl"
+    path.write_text('{"qa_id": "a"}\n', encoding="utf-8")
+
+    def unreadable(self: Path, *args: Any, **kwargs: Any) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(DatasetError, match="cannot read dataset"):
+        load_golden_qa(path)
+
+
+def test_load_golden_qa_wraps_invalid_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "golden.jsonl"
+    path.write_bytes(b"\xff\xfeinvalid")
+
+    with pytest.raises(DatasetError, match="cannot read dataset"):
+        load_golden_qa(path)
+
+
+def test_citation_anchor_rejects_page_end_before_page_num() -> None:
+    with pytest.raises(ValidationError, match="page_end must be >= page_num"):
+        CitationAnchor(doc_id="d", page_num=3, evidence_quote="q", page_end=2)
+
+
 def test_load_documents_wraps_os_error_on_unreadable_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -960,6 +987,17 @@ def test_cli_stats_reads_jsonl_directly() -> None:
     assert "single_fact" in result.output
     assert "unanswerable" in result.output
     assert "total 5" in result.output
+
+
+def test_cli_stats_reports_unreadable_dataset_cleanly(tmp_path: Path) -> None:
+    path = tmp_path / "golden.jsonl"
+    path.write_bytes(b"\xff\xfeinvalid")
+
+    result = CliRunner().invoke(app, ["dataset", "stats", "--input", str(path)])
+
+    assert result.exit_code == 1
+    assert "FAIL  cannot read dataset" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_annotator_module_imports_without_streamlit() -> None:

@@ -9,7 +9,7 @@ Design rules:
   minimum size, optional SHA-256) *before* an atomic ``os.replace`` publishes
   them, so an interrupted transfer or an HTML WAF page can never masquerade as
   a PDF.
-* Only 429/502/503 and timeouts are retried. 403/404 fail fast with a
+* Only 429/502/503/504 and timeouts are retried. 403/404 fail fast with a
   manual-download instruction, because FDA media endpoints reject scripted
   clients and retrying only burns time.
 """
@@ -46,7 +46,7 @@ from rag_eval.ingest.manifest import (
     write_manifest,
 )
 
-RETRY_STATUSES = frozenset({429, 502, 503})
+RETRY_STATUSES = frozenset({429, 502, 503, 504})
 CHUNK_SIZE = 1 << 16
 
 BROWSER_HEADERS = {
@@ -239,6 +239,9 @@ class PdfDownloader:
                 error=error,
             )
         except httpx.HTTPError as exc:
+            error = f"transport error: {exc}"
+            if local_error is not None:
+                error = f"{local_error}; re-download also failed: {error}"
             return ManifestEntry(
                 doc_id=doc_id,
                 title=title,
@@ -247,9 +250,12 @@ class PdfDownloader:
                 local_path=local_path,
                 source_url=source_url,
                 status="failed",
-                error=f"transport error: {exc}",
+                error=error,
             )
         except OSError as exc:
+            error = f"filesystem error: {exc}"
+            if local_error is not None:
+                error = f"{local_error}; re-download also failed: {error}"
             return ManifestEntry(
                 doc_id=doc_id,
                 title=title,
@@ -258,7 +264,7 @@ class PdfDownloader:
                 local_path=local_path,
                 source_url=source_url,
                 status="failed",
-                error=f"filesystem error: {exc}",
+                error=error,
             )
 
         return ManifestEntry(
