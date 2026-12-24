@@ -541,6 +541,58 @@ def test_coverage_problems_flag_small_datasets() -> None:
     assert any("'unanswerable'" in problem for problem in problems)
 
 
+def test_coverage_problems_enforce_primary_source_per_required_doc() -> None:
+    items = [
+        _item("qa_001", "single_fact").model_copy(
+            update={
+                "citations": [
+                    _anchor(1, "quote", doc_id="doc-a"),
+                    _anchor(1, "quote", doc_id="doc-b"),
+                ]
+            }
+        ),
+        _item("qa_002", "single_fact").model_copy(
+            update={"citations": [_anchor(1, "quote", doc_id="doc-a")]}
+        ),
+        _item("qa_003", "single_fact").model_copy(
+            update={"citations": [_anchor(1, "quote", doc_id="doc-a")]}
+        ),
+        _item("qa_004", "single_fact").model_copy(
+            update={"citations": [_anchor(1, "quote", doc_id="doc-b")]}
+        ),
+        _item("qa_005", "unanswerable"),
+    ]
+
+    problems = coverage_problems(
+        items,
+        min_items=1,
+        min_per_category=1,
+        required_docs=["doc-a", "doc-b", "doc-c"],
+        min_per_doc=3,
+    )
+
+    # doc-a has exactly 3 primary sources (the secondary doc-b citation does
+    # not count); doc-b has 1; doc-c is required but has none.
+    assert not any("'doc-a'" in problem for problem in problems)
+    assert any(
+        "document 'doc-b' has 1 primary-source items; at least 3" in problem
+        for problem in problems
+    )
+    assert any(
+        "document 'doc-c' has 0 primary-source items; at least 3" in problem
+        for problem in problems
+    )
+
+
+def test_coverage_problems_skip_document_checks_without_required_docs() -> None:
+    items = [_item("qa_001", "single_fact")]
+
+    problems = coverage_problems(items, min_items=1, min_per_category=1)
+
+    assert not any("primary-source" in problem for problem in problems)
+    assert not any("document '" in problem for problem in problems)
+
+
 def test_dataset_statistics_counts() -> None:
     items = [
         _item("qa_001", "single_fact"),
@@ -572,6 +624,7 @@ def test_validate_fixture_resolves_all_citations(tmp_path: Path) -> None:
     assert result.problems == []
     assert len(result.resolved) == 5
     assert len(result.smoke_ids) == 5
+    assert result.doc_ids == ["synthetic-doc"]
 
     for item in result.resolved:
         for citation in item.citations:
@@ -818,6 +871,37 @@ def test_cli_validate_strict_fails_on_small_dataset(tmp_path: Path) -> None:
     assert "at least 100" in _combined(result)
     assert out.read_text(encoding="utf-8") == "keep resolved"
     assert smoke.read_text(encoding="utf-8") == "keep smoke"
+
+
+def test_cli_validate_strict_fails_when_a_document_lacks_coverage(
+    tmp_path: Path,
+) -> None:
+    docs_dir = _write_cli_docs(tmp_path)
+    _write_document(docs_dir, _build_document([PAGE_1], doc_id="extra-doc"))
+    out = tmp_path / "resolved.json"
+    smoke = tmp_path / "smoke_qa_ids.json"
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "dataset",
+            "validate",
+            "--input",
+            str(FIXTURE),
+            "--docs-dir",
+            str(docs_dir),
+            "--out",
+            str(out),
+            "--strict",
+        ],
+    )
+
+    combined = _combined(result)
+    assert result.exit_code == 1
+    assert "document 'extra-doc' has 0 primary-source items" in combined
+    assert "document 'synthetic-doc'" not in combined
+    assert not out.exists()
+    assert not smoke.exists()
 
 
 def test_cli_validate_invalid_only_dataset_fails_without_writing(tmp_path: Path) -> None:

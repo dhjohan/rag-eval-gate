@@ -771,7 +771,9 @@ def dataset_validate(
     )
     typer.echo(f"categories  {category_summary}")
 
-    strict_problems = coverage_problems(result.items) if strict else []
+    strict_problems = (
+        coverage_problems(result.items, required_docs=result.doc_ids) if strict else []
+    )
     for message in strict_problems:
         typer.secho(f"FAIL  {message}", fg=typer.colors.RED, err=True)
 
