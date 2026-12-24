@@ -1051,3 +1051,60 @@ def test_strict_schema_keeps_metadata_keywords_as_data_at_schema_level() -> None
     # ...while the field's own schema was still closed.
     assert field["additionalProperties"] is False
     assert field["required"] == ["a"]
+
+
+def test_parse_structured_keeps_literal_code_fence_in_json_string() -> None:
+    payload = json.dumps(
+        {"score": 4, "reason": "contains ```json literal inside a string"}
+    )
+
+    parsed = _parse_structured(payload, Verdict)
+
+    assert isinstance(parsed, Verdict)
+    assert parsed.reason == "contains ```json literal inside a string"
+
+
+def test_parse_structured_scans_past_non_json_braces_in_prose() -> None:
+    content = 'The draft {not valid json} was rejected. Final: {"score": 6, "reason": "ok"}'
+
+    parsed = _parse_structured(content, Verdict)
+
+    assert isinstance(parsed, Verdict)
+    assert parsed.score == 6
+
+
+def test_finish_reason_length_fails_over_without_caching(
+    provider: Callable[..., dict[str, Any]],
+    llm_config: Callable[..., LLMConfig],
+    cache: SqliteCache,
+) -> None:
+    providers = {
+        "a": provider(base_url="https://a.test/v1", model="model-A"),
+        "b": provider(base_url="https://b.test/v1", model="model-B"),
+    }
+    config = llm_config(providers, order=["a", "b"], max_retries=0)
+
+    def handler(request: httpx.Request, n: int) -> httpx.Response:
+        if "a.test" in str(request.url):
+            body = ok_body(content='{"score": 1, "reason": "trunc', model="model-A")
+            body["choices"][0]["finish_reason"] = "length"
+            return httpx.Response(200, json=body)
+        return httpx.Response(
+            200,
+            json=ok_body(content='{"score": 5, "reason": "complete"}', model="model-B"),
+        )
+
+    router, calls = make_router(config, cache, handler)
+    messages = [{"role": "user", "content": "judge"}]
+
+    result = router.generate(messages, response_model=Verdict)
+
+    assert result.provider_used == "b"
+    assert isinstance(result.parsed, Verdict)
+    assert result.parsed.score == 5
+    assert len(calls) == 2
+
+    second = router.generate(messages, response_model=Verdict)
+    assert second.provider_used == "b"
+    assert second.cache_hit is True
+    assert len(calls) == 2

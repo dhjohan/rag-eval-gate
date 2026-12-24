@@ -114,6 +114,7 @@ class Reranker:
             raise RerankError("rerank response had no 'results' list")
 
         hits: list[RerankHit] = []
+        seen_indices: set[int] = set()
         for item in results:
             if not isinstance(item, dict):
                 raise RerankError("rerank result entry was not an object")
@@ -129,6 +130,9 @@ class Reranker:
                 raise RerankError("rerank result entry was missing valid index/score")
             if not 0 <= index < len(documents):
                 raise RerankError(f"rerank returned out-of-range index {index}")
+            if index in seen_indices:
+                raise RerankError(f"rerank returned duplicate index {index}")
+            seen_indices.add(index)
             hits.append(RerankHit(index=index, score=float(score)))
 
         hits.sort(key=lambda hit: hit.score, reverse=True)
@@ -155,6 +159,10 @@ class Reranker:
                 raise RerankError(f"rerank transport error: {exc}") from exc
 
             status = response.status_code
+            if 300 <= status < 400:
+                raise RerankError(
+                    f"rerank HTTP {status}: redirect not followed ({response.text[:200]})"
+                )
             if status == 429 or status >= 500:
                 if attempt < self._max_retries:
                     retry_after = parse_retry_after(response.headers.get("retry-after"))

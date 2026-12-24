@@ -98,7 +98,9 @@ embeddings:
   providers:
     google:
       enabled: true
-      base_url: https://generativelanguage.googleapis.com/v1beta
+      # The SDK appends /{api_version}/ itself; keep base_url at the host origin.
+      base_url: https://generativelanguage.googleapis.com
+      api_version: v1beta
       model: gemini-embedding-2
       api_key_env: GEMINI_API_KEY
       dims: 768
