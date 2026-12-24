@@ -75,8 +75,8 @@ class TokenBucket:
 
     def acquire(self, tokens: float = 1.0) -> float:
         """Block until ``tokens`` are available; return the seconds waited."""
-        if tokens <= 0:
-            raise ValueError("tokens must be positive")
+        if not math.isfinite(tokens) or tokens <= 0:
+            raise ValueError("tokens must be positive and finite")
         if tokens > self.capacity:
             raise ValueError(f"requested {tokens} tokens but capacity is {self.capacity}")
         with self._lock:
@@ -151,8 +151,8 @@ class TokenBucketTPM:
 
     def acquire(self, tokens: float = 1.0) -> float:
         """Block until ``tokens`` are available; return the seconds waited."""
-        if tokens <= 0:
-            raise ValueError("tokens must be positive")
+        if not math.isfinite(tokens) or tokens <= 0:
+            raise ValueError("tokens must be positive and finite")
         # Charge the full request even when it exceeds the burst: the balance
         # may go negative, and later requests refill that debt first. Clamping
         # the charge to ``capacity`` let sustained oversized batches exceed TPM.

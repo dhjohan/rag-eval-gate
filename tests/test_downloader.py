@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from rag_eval.cli import app
-from rag_eval.ingest.downloader import download_corpus
+from rag_eval.ingest.downloader import PdfDownloader, download_corpus
 from rag_eval.ingest.manifest import (
     MIN_PDF_BYTES,
     CorpusDocument,
@@ -282,6 +282,94 @@ def test_retries_transient_429_then_succeeds(tmp_path: Path) -> None:
 
     assert statuses == []
     assert summary.entries[0].status == "downloaded"
+
+
+def test_retries_transient_504_then_succeeds(tmp_path: Path) -> None:
+    payload = make_pdf()
+    raw = tmp_path / "raw"
+    config = write_corpus(
+        tmp_path,
+        [
+            {
+                "doc_id": "fda-retry",
+                "title": "Retry",
+                "source_url": "https://example.invalid/retry.pdf",
+            }
+        ],
+    )
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) < 2:
+            return httpx.Response(504)
+        return httpx.Response(200, content=payload)
+
+    summary = download_corpus(
+        config, raw, transport=transport(handler), max_attempts=3, wait=lambda _: 0.0
+    )
+
+    assert summary.entries[0].status == "downloaded"
+    assert len(calls) == 2
+
+
+def test_redownload_transport_error_preserves_local_error(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "fda-corrupt.pdf").write_bytes(make_html())
+    config = write_corpus(
+        tmp_path,
+        [
+            {
+                "doc_id": "fda-corrupt",
+                "title": "Corrupt",
+                "source_url": "https://example.invalid/corrupt.pdf",
+            }
+        ],
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("offline", request=request)
+
+    summary = download_corpus(config, raw, transport=transport(handler), wait=lambda _: 0.0)
+
+    entry = summary.entries[0]
+    assert entry.status == "failed"
+    assert entry.error is not None
+    assert "local file failed verification" in entry.error
+    assert "re-download also failed" in entry.error
+    assert "transport error" in entry.error
+
+
+def test_redownload_filesystem_error_preserves_local_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "fda-corrupt.pdf").write_bytes(make_html())
+    config = write_corpus(
+        tmp_path,
+        [
+            {
+                "doc_id": "fda-corrupt",
+                "title": "Corrupt",
+                "source_url": "https://example.invalid/corrupt.pdf",
+            }
+        ],
+    )
+
+    def failing_download(self: PdfDownloader, *args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(13, "Permission denied", str(raw))
+
+    monkeypatch.setattr(PdfDownloader, "_download", failing_download)
+    summary = download_corpus(config, raw, transport=transport(lambda request: httpx.Response(500)))
+
+    entry = summary.entries[0]
+    assert entry.status == "failed"
+    assert entry.error is not None
+    assert "local file failed verification" in entry.error
+    assert "re-download also failed" in entry.error
+    assert "filesystem error" in entry.error
 
 
 def test_403_is_not_retried_and_explains_manual_download(tmp_path: Path) -> None:

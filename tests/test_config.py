@@ -8,9 +8,11 @@ import pytest
 from rag_eval.config import (
     ConfigError,
     LLMConfig,
+    Settings,
     expand_env,
     load_providers_config,
     make_api_key_resolver,
+    resolve_api_key,
 )
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "providers.yaml"
@@ -233,3 +235,43 @@ def test_make_api_key_resolver_binds_environment() -> None:
 
     assert resolver("MY_KEY") == "secret"
     assert resolver("MISSING_KEY") is None
+
+
+def test_load_providers_config_wraps_read_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(tmp_path, _MINIMAL_CONFIG)
+
+    def unreadable(self: Path, *args: Any, **kwargs: Any) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(ConfigError, match="cannot read provider config"):
+        load_providers_config(path, env={})
+
+
+def test_load_providers_config_wraps_invalid_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "providers.yaml"
+    path.write_bytes(b"\xff\xfe\x00invalid")
+
+    with pytest.raises(ConfigError, match="cannot read provider config"):
+        load_providers_config(path, env={})
+
+
+def test_llm_backoff_cap_below_base_is_rejected(provider: Any) -> None:
+    with pytest.raises(ValueError, match=r"backoff_cap_s must be >= backoff_base_s"):
+        LLMConfig.model_validate(
+            {
+                "order": ["a"],
+                "providers": {"a": provider()},
+                "backoff_base_s": 2.0,
+                "backoff_cap_s": 1.0,
+            }
+        )
+
+
+def test_resolve_api_key_blank_env_does_not_fall_back_to_settings() -> None:
+    settings = Settings(nvidia_api_key="from-settings")
+
+    assert resolve_api_key("NVIDIA_API_KEY", settings, environ={"NVIDIA_API_KEY": "  "}) is None
+    assert resolve_api_key("NVIDIA_API_KEY", settings, environ={}) == "from-settings"

@@ -564,6 +564,27 @@ def test_normalise_rejects_nan_and_inf() -> None:
         _normalise([float("inf"), 0.0, 0.0], 3)
 
 
+def test_normalise_failures_are_non_retryable() -> None:
+    cases: list[tuple[list[Any], int]] = [
+        (["not", "a", "number"], 3),
+        ([float("nan"), 0.0, 0.0], 3),
+        ([0.0, 0.0, 0.0], 3),
+        ([0.1, 0.2, 0.3], 2),
+    ]
+    for vector, dims in cases:
+        with pytest.raises(EmbeddingError) as excinfo:
+            _normalise(vector, dims)
+        assert excinfo.value.retryable is False
+
+
+def test_normalise_uses_float64_norm_for_large_float32_values() -> None:
+    result = _normalise([3e38, 3e38], 2)
+
+    assert np.all(np.isfinite(result))
+    expected = 1.0 / (2.0**0.5)
+    np.testing.assert_allclose(result, [expected, expected], rtol=1e-5)
+
+
 def test_normalise_rejects_wrong_shape() -> None:
     with pytest.raises(EmbeddingError, match="1-D"):
         _normalise([[0.1, 0.2]], 2)  # type: ignore[arg-type, list-item]

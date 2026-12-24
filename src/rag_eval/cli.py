@@ -451,7 +451,7 @@ def corpus_parse(
         if not isinstance(documents, list):
             raise ValueError("manifest 'documents' must be a list")
         entries = [ManifestEntry.model_validate(item) for item in documents]
-    except (ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         typer.secho(f"FAIL  invalid manifest {manifest}: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
 
@@ -812,7 +812,11 @@ def dataset_stats(
         typer.secho(f"FAIL  dataset not found: {input_path}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
-    loaded, problems = load_golden_qa(input_path)
+    try:
+        loaded, problems = load_golden_qa(input_path)
+    except DatasetError as exc:
+        typer.secho(f"FAIL  {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
     stats = dataset_statistics([entry.item for entry in loaded])
 
     category_table = Table(title="by category", header_style="bold")

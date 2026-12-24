@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from rag_eval.atomic import atomic_temp_path
+from rag_eval.atomic import atomic_temp_path, replace_dir_with_retry
 from rag_eval.cache.sqlite_cache import SqliteCache
 from rag_eval.config import (
     EmbeddingsConfig,
@@ -168,7 +168,9 @@ def load_documents(docs_dir: str | Path) -> list[CanonicalDocument]:
 def _resolve_embedding(
     provider: str, providers_config_path: str | Path
 ) -> tuple[str, int, str]:
-    providers = load_providers_config(providers_config_path)
+    providers = load_providers_config(
+        providers_config_path, env=build_env(Settings())
+    )
     config = providers.embeddings.providers.get(provider)
     if config is None:
         available = ", ".join(sorted(providers.embeddings.providers))
@@ -237,13 +239,14 @@ def _normalise_vectors(vectors: np.ndarray, dims: int, expected: int) -> np.ndar
     # rejects non-finite vectors; this guards the injected-embedder seam.
     if not np.all(np.isfinite(array)):
         raise IndexBuildError("embedding matrix contains non-finite values (NaN/Inf)")
-    norms = np.linalg.norm(array, axis=1, keepdims=True)
+    values = array.astype(np.float64)
+    norms = np.linalg.norm(values, axis=1, keepdims=True)
     # A zero-norm row would be persisted as a silent all-zero vector, which is
     # unrankable by dense search; reject it instead so the failure is loud.
     zero = np.flatnonzero(norms.ravel() <= 0.0)
     if zero.size:
         raise IndexBuildError(f"embedding matrix row {zero[0]} is the zero vector")
-    return (array / norms).astype(np.float32)
+    return (values / norms).astype(np.float32)
 
 
 def _write_sqlite(path: Path, chunks: Sequence[Chunk]) -> None:
@@ -405,15 +408,15 @@ def build_index(
             if final_dir.exists():
                 if backup_dir.exists():
                     shutil.rmtree(backup_dir)
-                final_dir.rename(backup_dir)
+                replace_dir_with_retry(final_dir, backup_dir)
             try:
-                temp_dir.replace(final_dir)
+                replace_dir_with_retry(temp_dir, final_dir)
             except OSError:
                 if backup_dir.exists():
                     # Keep the original error even if the restore fails; the
                     # backup directory still holds the last good index.
                     with suppress(OSError):
-                        backup_dir.rename(final_dir)
+                        replace_dir_with_retry(backup_dir, final_dir)
                 raise
             shutil.rmtree(backup_dir, ignore_errors=True)
         except OSError as exc:

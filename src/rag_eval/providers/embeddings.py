@@ -643,16 +643,27 @@ def _normalise(vector: Sequence[float], dims: int) -> np.ndarray:
     try:
         array = np.asarray(vector, dtype=np.float32)
     except (TypeError, ValueError) as exc:
-        raise EmbeddingError(f"embedding vector is not numeric: {exc}") from exc
+        raise EmbeddingError(
+            f"embedding vector is not numeric: {exc}", retryable=False
+        ) from exc
     if array.ndim != 1:
-        raise EmbeddingError(f"embedding must be 1-D, got shape {array.shape}")
+        raise EmbeddingError(
+            f"embedding must be 1-D, got shape {array.shape}", retryable=False
+        )
     if array.size != dims:
-        raise EmbeddingError(f"embedding has {array.size} dims, expected {dims}")
+        raise EmbeddingError(
+            f"embedding has {array.size} dims, expected {dims}", retryable=False
+        )
     if not np.all(np.isfinite(array)):
-        raise EmbeddingError("embedding vector contains non-finite values")
-    norm = float(np.linalg.norm(array))
-    if norm == 0.0:
-        raise EmbeddingError("embedding vector has zero norm")
-    return (array / norm).astype(np.float32)
+        raise EmbeddingError(
+            "embedding vector contains non-finite values", retryable=False
+        )
+    values = array.astype(np.float64)
+    norm = float(np.linalg.norm(values))
+    if not np.isfinite(norm) or norm == 0.0:
+        raise EmbeddingError(
+            "embedding vector has zero norm or non-finite values", retryable=False
+        )
+    return (values / norm).astype(np.float32)
 
 

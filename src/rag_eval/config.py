@@ -174,6 +174,8 @@ class LLMConfig(_StrictModel):
             raise ValueError(f"enabled providers missing from llm.order: {orphans}")
         if not self.ordered_providers:
             raise ValueError("no enabled llm providers")
+        if self.backoff_cap_s < self.backoff_base_s:
+            raise ValueError("llm.backoff_cap_s must be >= backoff_base_s")
         return self
 
     @property
@@ -303,9 +305,11 @@ def resolve_api_key(
 ) -> str | None:
     """Resolve a provider key, returning ``None`` when it is absent or blank."""
     env = environ if environ is not None else os.environ
-    value = env.get(env_name)
-    if value is not None and value.strip():
-        return value.strip()
+    if env_name in env:
+        # An explicitly present blank override wins over settings; only fall
+        # back to settings when the environment does not mention the variable.
+        value = env[env_name]
+        return value.strip() if value and value.strip() else None
     if settings is not None:
         fallback = getattr(settings, env_name.lower(), None)
         if isinstance(fallback, str) and fallback.strip():
@@ -364,7 +368,11 @@ def load_providers_config(
         raise ConfigError(f"provider config not found: {config_path}")
 
     try:
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        text = config_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"cannot read provider config {config_path}: {exc}") from exc
+    try:
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:  # pragma: no cover - exercised via a temp file
         raise ConfigError(f"invalid YAML in {config_path}: {exc}") from exc
     if not isinstance(raw, dict):

@@ -104,10 +104,12 @@ def load_golden_qa(path: str | Path) -> tuple[list[LoadedItem], list[DatasetProb
     loaded: list[LoadedItem] = []
     problems: list[DatasetProblem] = []
     seen_ids: dict[str, int] = {}
+    try:
+        lines = dataset_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DatasetError(f"cannot read dataset {dataset_path}: {exc}") from exc
 
-    for line_number, raw_line in enumerate(
-        dataset_path.read_text(encoding="utf-8").splitlines(), start=1
-    ):
+    for line_number, raw_line in enumerate(lines, start=1):
         line = raw_line.strip()
         if not line:
             continue

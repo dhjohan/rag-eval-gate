@@ -24,6 +24,8 @@ def replace_with_retry(src: Path, dst: Path, *, attempts: int = 5) -> None:
     the first attempt. A short linear retry absorbs the usual case; if nothing
     works, the error propagates and the caller's tmp file is unlinked.
     """
+    if attempts < 1:
+        raise ValueError("attempts must be >= 1")
     for attempt in range(attempts):
         try:
             os.replace(src, dst)
@@ -32,6 +34,11 @@ def replace_with_retry(src: Path, dst: Path, *, attempts: int = 5) -> None:
             if attempt == attempts - 1:
                 raise
             time.sleep(0.05 * (attempt + 1))
+
+
+def replace_dir_with_retry(src: Path, dst: Path, *, attempts: int = 5) -> None:
+    """Publish a staged directory to ``dst``, retrying transient Windows locks."""
+    replace_with_retry(src, dst, attempts=attempts)
 
 
 def unique_temp_path(target: str | Path) -> Path:
@@ -86,4 +93,10 @@ def atomic_write_text(
     return path
 
 
-__all__ = ["atomic_temp_path", "atomic_write_text", "replace_with_retry", "unique_temp_path"]
+__all__ = [
+    "atomic_temp_path",
+    "atomic_write_text",
+    "replace_dir_with_retry",
+    "replace_with_retry",
+    "unique_temp_path",
+]

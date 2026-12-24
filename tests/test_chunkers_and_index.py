@@ -7,6 +7,7 @@ embedder, so no test imports tiktoken or touches the network.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -30,6 +31,7 @@ from rag_eval.pipeline.chunkers import (
 )
 from rag_eval.pipeline.index import (
     IndexBuildError,
+    _normalise_vectors,
     build_index,
     compute_index_id,
     corpus_digest,
@@ -705,6 +707,16 @@ def test_build_index_rejects_non_finite_vectors(tmp_path: Path) -> None:
         _build(tmp_path, embedder=_NaNEmbedder())
 
 
+def test_normalise_vectors_uses_float64_norm_for_large_float32_values() -> None:
+    matrix = np.array([[3e38, 3e38]], dtype=np.float32)
+
+    normalised = _normalise_vectors(matrix, 2, 1)
+
+    assert np.all(np.isfinite(normalised))
+    expected = 1.0 / (2.0**0.5)
+    np.testing.assert_allclose(normalised, [[expected, expected]], rtol=1e-5)
+
+
 def test_build_index_requires_documents(tmp_path: Path) -> None:
     with pytest.raises(IndexBuildError, match="not found"):
         build_index(
@@ -808,14 +820,16 @@ def test_build_index_rolls_back_when_publish_swap_fails(
     first = _build(tmp_path, embedder=embedder)
     original_manifest = (first.index_dir / "manifest.json").read_text(encoding="utf-8")
 
-    real_replace = Path.replace
+    real_replace = os.replace
 
-    def failing_replace(self: Path, target: Any) -> Any:
-        if self.name.startswith("."):
+    def failing_replace(
+        source: os.PathLike[str] | str, target: os.PathLike[str] | str
+    ) -> None:
+        if Path(source).name.startswith(".") and not Path(source).name.endswith(".bak"):
             raise OSError("simulated rename failure")
-        return real_replace(self, target)
+        real_replace(source, target)
 
-    monkeypatch.setattr(Path, "replace", failing_replace)
+    monkeypatch.setattr("rag_eval.atomic.os.replace", failing_replace)
     with pytest.raises(IndexBuildError, match="could not publish index"):
         _build(tmp_path, embedder=embedder, force=True)
 
