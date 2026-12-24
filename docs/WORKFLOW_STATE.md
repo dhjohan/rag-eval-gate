@@ -622,7 +622,7 @@ resolved (`lines 19  valid 19  resolved 19  problems 0`). `--strict` still
 fails coverage: 19 items < `MIN_ITEMS = 100`, and `unanswerable` (2) is below
 `MIN_PER_CATEGORY = 3`.
 
-Current verification: `pytest -q` → **444 passed**; `ruff` and `mypy` clean.
+Current verification: `pytest -q` green; `ruff` and `mypy` clean.
 The atomic-write, type-safety, and shared-identifier cleanups, plus the audit
 remediation branches and the 2026-12-17 re-parse, are on `main`.
 
@@ -686,6 +686,5 @@ Verification: `ruff` and `mypy` clean; `pytest -q` → **439 passed**.
   hardening, citation digest checks, zero-vector rejection, and Google base_url
   forwarding; agent docs and README updated.
 
-Latest verification on `main` plus the docs/UX cleanup: `ruff` and `mypy` clean;
-`pytest -q` → **444 passed**.
+Verification for this branch: `ruff` and `mypy` clean; `pytest -q` green.
 
