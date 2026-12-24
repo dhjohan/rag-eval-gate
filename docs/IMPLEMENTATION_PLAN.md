@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Status date: 2026-12-21
+Status date: 2026-12-24
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) (system reference),
 [`HANDOFF.md`](HANDOFF.md) (current state for agents),
 [`WORKFLOW_STATE.md`](WORKFLOW_STATE.md) (history + verification evidence).
@@ -43,20 +43,23 @@ synthesized by an agent).
 | 7 | Eval regression gate in CI | **Not started** |
 | 8 | Tracing / cost / latency dashboards | **Not started (optional)** |
 
-Two remediation rounds are also complete and recorded in `WORKFLOW_STATE.md`:
-the 2026-12-17 audit (parser/chunker/annotator/CI fixes + pipeline-4 rebuild)
-and the 2026-12-21 two-pass review (`fix/review-hardening`).
+Three remediation rounds are also complete and recorded in `WORKFLOW_STATE.md`:
+the 2026-12-17 audit (parser/chunker/annotator/CI fixes + pipeline-4 rebuild),
+the 2026-12-21 two-pass review (PR #30), and the 2026-12-23/24 audit-fix
+batches (PRs #31–#34: provider hardening, runtime hardening, strict
+per-document coverage + CI guards, and docs/UX drift cleanup).
 
 ## 3. Phase 4 — Golden QA completion (current blocker)
 
 **Goal:** finish the hand-authored golden QA set so the strict gate passes and
 downstream metrics have a trustworthy ground truth.
 
-**State:** `data/eval/golden_qa.jsonl` (versioned on `feat/golden-qa`, PR #29
-draft) has **19 items**, all schema-valid and resolvable. Coverage: 5/30
-documents cited; categories `single_fact=5`, `tabular_numeric=5`, `multi_hop=4`,
+**State:** `data/eval/golden_qa.jsonl` (versioned on `main`, PR #29 merged)
+has **19 items**, all schema-valid and resolvable. Coverage: 5/30 documents
+cited; categories `single_fact=5`, `tabular_numeric=5`, `multi_hop=4`,
 `conditional_policy=3`, `unanswerable=2`. `dataset validate --strict` fails:
-`19 items < 100` and `unanswerable (2) < 3`.
+`19 items < 100`, `unanswerable (2) < 3`, and 25 of 30 documents have 0
+primary-source items (`MIN_PER_DOC = 3`; `fda-device-mdds` has 2).
 
 **Agreed targets**
 
@@ -83,13 +86,15 @@ documents cited; categories `single_fact=5`, `tabular_numeric=5`, `multi_hop=4`,
 2. Author in the Streamlit annotator (`uv run --extra ui streamlit run
    src/rag_eval/tools/annotator_app.py`).
 3. Run `uv run rag-eval dataset validate`; fix schema/citation/coverage issues.
-4. Commit the batch on `feat/golden-qa`; keep PR #29 draft.
+4. Commit the batch on a fresh branch from `main` (e.g.
+   `feat/golden-qa-2`) and open a PR — `main` is branch-protected, so every
+   batch lands via PR (squash-merge, like #28–#34).
 5. Repeat until targets are met and `uv run rag-eval dataset validate --strict`
    exits 0.
 
 **Exit criteria:** strict validation passes; categories and per-document
-coverage within agreed targets; only `golden_qa.jsonl` committed; PR #29 ready
-for review and merged.
+coverage within agreed targets; only `golden_qa.jsonl` committed; the dataset
+PR is merged.
 
 ## 4. Phase 5 — Deterministic retrieval metrics
 
@@ -160,19 +165,29 @@ tier only; no hosted paid observability service.
 ## 8. Sequencing, dependencies, and merge order
 
 - Phase 4 blocks phases 5–6; phase 5 blocks phases 6–7; phase 8 is independent.
-- Merge order for the open work (keep branches single-purpose):
-  1. **PR #28** (`chore/ci-matrix-and-docs`) — CI 3.11/3.12/3.13 matrix + docs
-     refresh; currently blocked on human review. It is the sole carrier of the
-     CI matrix change.
-  2. **PR #29** (`feat/golden-qa`) — golden-qa dataset commit; stays draft
-     until Phase 4 completes.
-  3. **`fix/review-hardening`** — stacked on `feat/golden-qa` (review
-     remediation + PEP 639 license + README + the three new docs); retarget to
-     `main` once #29 is merged.
-- Integration uses merge commits (not squash/rebase). `main` is
-  branch-protected; never push to `main` directly.
+- No PRs are open. #28–#34 merged in order on 2026-12-23/24 (CI matrix;
+  golden-qa dataset; review hardening; provider/runtime/strict-coverage/docs
+  audit-fix batches). Future work branches from `main`, keeps branches
+  single-purpose, and updates earlier PRs' branches when `main` moves
+  (strict status checks require up-to-date branches).
+- Integration is squash-merge (the repo disables merge commits); `main` is
+  branch-protected with required "lint and offline tests" checks; never push to
+  `main` directly.
 
-## 9. Non-goals / out of scope
+## 9. Accepted risks
+
+- **Pillow Dependabot alert #1 (moderate, open).** `pillow` 13.0.0 (transitive
+  via `pdfplumber`, pinned in `uv.lock`) has an advisory for `ImageMath`
+  integer division/modulo triggering a hardware exception; no patched release
+  exists as of 2026-12-24. Exposure is nil in this codebase: nothing imports
+  `PIL` or calls `ImageMath` (verified by grep), and `pdfplumber` is used only
+  for PDF text/table layout on locally pinned FDA guidance PDFs — never for
+  evaluating expressions over untrusted images. Decision: **accept the risk**
+  and leave the alert open as a tracker; do not remove `pillow` (pdfplumber
+  requires it). Re-check on every `uv.lock` change and upgrade with
+  `uv lock --upgrade-package pillow` once a patched release exists.
+
+## 10. Non-goals / out of scope
 
 - No local ML weights or heavy inference (`torch`, `onnxruntime`, `transformers`,
   `sentence-transformers`, `spacy`, `docling`, `marker`, `unstructured`,
@@ -183,7 +198,7 @@ tier only; no hosted paid observability service.
 - No premature scaffolding of later phases (`AGENTS.md` phase discipline).
 - No invented `source_url`s for the manually pinned corpus.
 
-## 10. Maintaining this plan
+## 11. Maintaining this plan
 
 - Update this file when a phase starts or exits (status table + notes).
 - Keep current counts and operational state in `HANDOFF.md`; keep history and
