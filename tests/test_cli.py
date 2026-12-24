@@ -212,6 +212,46 @@ def test_doctor_rejects_unknown_live_target(monkeypatch: pytest.MonkeyPatch) -> 
     assert result.exit_code == 2
 
 
+def test_live_embedding_probe_bypasses_persistent_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import rag_eval.cli as cli_module
+    from rag_eval.cache.sqlite_cache import SqliteCache
+
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct123")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
+    monkeypatch.setenv("JINA_API_KEY", "jina-test")
+    captured_paths: list[Any] = []
+
+    def make_cache(path: Any) -> SqliteCache:
+        captured_paths.append(path)
+        return SqliteCache(":memory:")
+
+    class _FakeEmbeddingClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def embed_texts(self, texts: list[str]) -> Any:
+            return type(
+                "_Result",
+                (),
+                {
+                    "vectors": np.ones((1, 4), dtype=np.float32),
+                    "provider_used": "jina",
+                    "model_used": "jina-test",
+                },
+            )()
+
+    monkeypatch.setattr(cli_module, "SqliteCache", make_cache)
+    monkeypatch.setattr(cli_module, "EmbeddingClient", _FakeEmbeddingClient)
+
+    result = runner.invoke(app, ["doctor", "--live", "--target", "embedding"])
+
+    assert result.exit_code == 0, result.output
+    assert captured_paths == [":memory:"]
+    assert "OK    embedding via jina" in result.output
+
+
 def test_cache_stats_requires_an_existing_cache() -> None:
     result = runner.invoke(app, ["cache-stats"])
     assert result.exit_code == 1

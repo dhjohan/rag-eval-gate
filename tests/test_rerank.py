@@ -110,6 +110,37 @@ def test_out_of_range_index_is_rejected() -> None:
         reranker.rerank("q", ["a"])
 
 
+def test_duplicate_index_is_rejected() -> None:
+    reranker = make_reranker(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"index": 0, "relevance_score": 1.0},
+                    {"index": 0, "relevance_score": 0.5},
+                ]
+            },
+        )
+    )
+    with pytest.raises(RerankError, match="duplicate index 0"):
+        reranker.rerank("q", ["a", "b"])
+
+
+def test_redirect_is_rejected_without_retry() -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(302, headers={"location": "https://elsewhere.test"})
+
+    reranker = make_reranker(handler)
+    with pytest.raises(RerankError, match="redirect not followed"):
+        reranker.rerank("q", ["a"])
+
+    assert attempts == 1
+
+
 def test_missing_key_is_reported() -> None:
     reranker = make_reranker(lambda request: httpx.Response(200, json={"results": []}), key=None)
     assert reranker.is_configured is False

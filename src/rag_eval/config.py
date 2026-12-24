@@ -189,12 +189,23 @@ class EmbeddingProviderConfig(_HttpProvider):
     model: str = Field(min_length=1)
     dims: int = Field(default=768, ge=64, le=3072)
     task_type: str | None = None
+    api_version: str | None = None
     rpm: int | None = Field(
         default=None, ge=1, description="Requests-per-minute budget for this provider"
     )
     tpm: int | None = Field(
         default=None, ge=1, description="Tokens-per-minute budget for this provider"
     )
+
+    @field_validator("api_version")
+    @classmethod
+    def _clean_api_version(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().strip("/")
+        if not cleaned or "/" in cleaned:
+            raise ValueError("api_version must be a single version segment (e.g. 'v1beta')")
+        return cleaned
 
 
 class EmbeddingsConfig(_StrictModel):

@@ -516,12 +516,34 @@ def test_google_backend_receives_configured_base_url(
     embedding_provider: Callable[..., dict[str, Any]],
 ) -> None:
     cfg = EmbeddingProviderConfig.model_validate(
-        embedding_provider(base_url="https://g.test/v1")
+        embedding_provider(base_url="https://g.test/proxy")
     )
     backend = _default_backend("google", cfg, "key", None)
 
     assert isinstance(backend, GoogleEmbeddingBackend)
-    assert backend.base_url == "https://g.test/v1"
+    assert backend.base_url == "https://g.test/proxy"
+
+
+def test_google_backend_receives_configured_api_version(
+    embedding_provider: Callable[..., dict[str, Any]],
+) -> None:
+    cfg = EmbeddingProviderConfig.model_validate(
+        embedding_provider(api_version="v1")
+    )
+    backend = _default_backend("google", cfg, "key", None)
+
+    assert isinstance(backend, GoogleEmbeddingBackend)
+    assert backend.api_version == "v1"
+
+
+def test_google_backend_rejects_versioned_base_url() -> None:
+    with pytest.raises(EmbeddingError, match="must not include an API version"):
+        GoogleEmbeddingBackend(
+            api_key="secret",
+            model="gemini-embedding-2",
+            dims=DIMS,
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+        )
 
 
 def test_google_backend_forwards_base_url_into_http_options(
@@ -543,13 +565,59 @@ def test_google_backend_forwards_base_url_into_http_options(
         api_key="secret",
         model="gemini-embedding-2",
         dims=DIMS,
-        base_url="https://g.test/v1",
+        base_url="https://g.test/proxy",
+        api_version="v1beta",
     )
 
     backend._get_client()
 
     assert captured["api_key"] == "secret"
-    assert captured["http_options"].base_url == "https://g.test/v1"
+    assert captured["http_options"].base_url == "https://g.test/proxy"
+    assert captured["http_options"].api_version == "v1beta"
+
+
+def test_google_sdk_builds_single_version_segment_in_request_url() -> None:
+    import google.genai as genai
+    from google.genai import types
+
+    client = genai.Client(
+        api_key="secret",
+        http_options=types.HttpOptions(
+            base_url="https://generativelanguage.googleapis.com",
+            api_version="v1beta",
+        ),
+    )
+    request = client._api_client._build_request(
+        "post", "models/gemini-embedding-2:embedContent", {}
+    )
+
+    assert request.url == (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        "models/gemini-embedding-2:embedContent"
+    )
+    assert "/v1beta/v1" not in request.url
+
+
+def test_jina_backend_rejects_redirect_without_retry() -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(302, headers={"location": "https://elsewhere.test"})
+
+    backend = JinaEmbeddingBackend(
+        api_key="secret",
+        model="jina-embeddings-v5-text-nano",
+        dims=DIMS,
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(EmbeddingError, match="redirect not followed") as excinfo:
+        backend.embed(["alpha"], task_type=None)
+
+    assert excinfo.value.retryable is False
+    assert attempts == 1
 
 
 def test_normalise_rejects_non_numeric_vector() -> None:
