@@ -689,3 +689,28 @@ Verification: `ruff` and `mypy` clean; `pytest -q` → **439 passed**.
 
 Verification for this branch: `ruff` and `mypy` clean; `pytest -q` green.
 
+## Audit-fix batches merged (2026-12-24)
+
+PRs #31–#34 (the accepted audit remediation plan) merged in order, each
+squash-merged only after the full CI matrix passed on the branch updated with
+`main`:
+
+| PR | Commit | Change |
+| --- | --- | --- |
+| #31 | `589944c` | Provider hardening: Google origin-only `base_url` + explicit `api_version`; versioned Google base URLs and 3xx Jina responses non-retryable; `finish_reason == "length"` failover; raw-JSON-first structured parsing; live embedding probe bypasses the persistent cache |
+| #32 | `8468391` | Runtime hardening: typed read errors (config/dataset/annotator/CLI); SQLite busy timeout; corrupt/zero cached-vector rejection; float64 norms; directory-rename retry + fresh-manifest reuse; retriever memmap close + finite-score checks; downloader `local_error` preservation and 504 retry; finite-only rate-limit requests; `page_end >= page_num`; backoff-cap validation; zero-width gutter ordering |
+| #33 | `7e1e23f` | Strict per-document coverage (`MIN_PER_DOC = 3` primary-source answerable items per canonical document, opt-in via `required_docs`); banned-dependency guard extended to `ragas`/`deepeval`/`fastembed` and run in the `ui` job |
+| #34 | `155ecb8` | Docs/UX drift cleanup: `query --index` and `index info` path-traversal guards; `cache-stats` regular-file check; no green `OK` after a `WARN`; rerank table provider label removed; annotator `qa-<doc>-NNN` ids and `UNANSWERABLE_TARGET = 15`; ARCHITECTURE/WORKFLOW_STATE staleness fixes |
+
+Post-merge verification on `main` (`155ecb8`): `ruff` and `mypy` clean;
+`pytest -q` **488 passed**; ResourceWarning-clean; 26 annotator UI tests with
+the `ui` extra; GitHub CI green on `main`.
+
+Housekeeping the same day: merged local branches deleted (only
+`backup/fix-review-hardening` retained); stale untracked root snapshots
+(`ARCHITECTURE.md`, `HANDOFF.md`, `PLAN.md`, `repomix-output.xml`) removed —
+the tracked `docs/` files are canonical. `docs/HANDOFF.md` and
+`docs/IMPLEMENTATION_PLAN.md` refreshed to post-merge reality, including the
+accepted-risk note for the open `pillow` Dependabot alert (no patched release;
+the vulnerable `ImageMath` path is never used).
+
