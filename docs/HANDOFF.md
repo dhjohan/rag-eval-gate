@@ -1,6 +1,6 @@
 # Handoff — rag-eval-gate
 
-Status date: **2026-12-21**
+Status date: **2026-12-24**
 Purpose: everything a future agent or maintainer needs to pick up this project
 without re-discovering state. Read in this order:
 
@@ -16,17 +16,17 @@ without re-discovering state. Read in this order:
 | Item | State |
 | --- | --- |
 | Repo | `dhjohan/rag-eval-gate` (public GitHub); default branch `main`, branch-protected |
-| `main` | `f5fd0e4` — merge of PR #27 (`chore/audit-remediation`), synced with `origin/main` |
-| Current work branch | `fix/review-hardening`, **stacked on `feat/golden-qa`** (`75948bf`), i.e. includes the golden-qa dataset commit |
-| Backup branch | local `backup/fix-review-hardening` (pre-rebuild tip `b5c75c0`, safe to ignore/delete once branch is reviewed) |
-| Open PRs | **#28** `chore/ci-matrix-and-docs` — checks pass, **BLOCKED pending human review**; **#29** `feat/golden-qa` — **draft**, CLEAN |
-| New PR | **#30** `fix/review-hardening` — opened as a **stacked PR against `feat/golden-qa`** (retarget to `main` after #29 merges) |
+| `main` | `155ecb8` — PR #34 (audit-drift cleanup); PRs #28–#34 all merged |
+| Current work branch | none pending; this handoff refresh merges via `chore/docs-audit-refresh` |
+| Backup branch | local `backup/fix-review-hardening` — pre-squash snapshot of the PR #30 work; retained, superseded by `main` |
+| Open PRs | none — #28 (CI matrix), #29 (golden-qa dataset), #30 (review hardening), #31–#34 (audit-fix batches) all merged 2026-12-23/24 |
 | Working tree | clean after this handoff (ignored derived eval files + data dirs are expected) |
-| Test suite | **439 passed** offline (`pytest -q`); `ruff` and `mypy` clean (45 files) |
+| Test suite | **488 passed** offline (`pytest -q`); `ruff` and `mypy` clean (45 files); 26 annotator UI tests with the `ui` extra |
 | Corpus | 30 verified PDFs (~941 pages, 2,531,068 chars, 212 tables, 515,956 tokens); 30 canonical docs |
 | Indexes (pipeline 4) | `fixed_token` `0354ac553cba927f` (1,159 chunks); `structure_aware` `d76abf3f5f6b4343` (2,055); `contextual_heading` `a131a67eb4860942` (2,124); `corpus_sha256=5c3d6af0b4959b7f…` |
-| Golden QA | `data/eval/golden_qa.jsonl`: **19 items**, 19 valid, 19 resolved, 0 problems. Categories `5/5/4/3/2`; only 5/30 docs cited. Target **120** (range 110–120) |
-| Strict gate | **FAILS by design** (not complete): `19 items < 100`, `unanswerable (2) < 3` |
+| Golden QA | `data/eval/golden_qa.jsonl` (on `main`): **19 items**, 19 valid, 19 resolved, 0 problems. Categories `5/5/4/3/2`; only 5/30 docs cited. Target **120** (range 110–120) |
+| Strict gate | **FAILS by design** (not complete): `19 items < 100`, `unanswerable (2) < 3`, and 25/30 docs have **0** primary-source items (`MIN_PER_DOC = 3`; `fda-device-mdds` has 2) |
+| Dependabot | 1 open moderate alert: `pillow` (via `pdfplumber`), no patched release; **accepted risk** — see `IMPLEMENTATION_PLAN.md` §9 |
 | Secrets | `.env` holds live `NVIDIA_API_KEY` (and possibly others); **never print or commit it** |
 
 ## 2. Mission in one paragraph
@@ -85,57 +85,78 @@ reference `chunk_id`.
     them.
   - `docs(readme)`: current-state README rewrite committed.
   - `docs`: `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `HANDOFF.md` added.
-- **Golden QA dataset versioning:** `data/eval/golden_qa.jsonl` committed on
-  `feat/golden-qa` (`75948bf`, PR #29 draft); derived
-  `golden_qa.resolved.json` and `smoke_qa_ids.json` remain git-ignored.
+- **2026-12-23/24 audit-fix batches (PRs #31–#34, merged in order):**
+  - **#31 provider hardening:** Google `base_url` origin-only + explicit
+    `api_version` (no `/v1beta/v1` duplication); versioned Google and 3xx Jina
+    responses non-retryable; `finish_reason == "length"` fails over instead of
+    returning truncated output; raw-JSON-first structured parsing; live
+    embedding probe bypasses the persistent cache.
+  - **#32 runtime hardening:** config/dataset/annotator read errors wrapped in
+    typed errors; SQLite busy timeout; corrupt/zero cached vectors rejected;
+    float64 norms; directory-rename retry for index publish (fresh-path
+    manifest reuse, no second unguarded read); retriever memmap closed and
+    non-finite scores rejected; downloader preserves `local_error` and retries
+    504; finite-only rate-limit requests; `page_end >= page_num`; backoff-cap
+    validation; zero-width gutter band ordering.
+  - **#33 strict coverage + CI guards:** `MIN_PER_DOC = 3` primary-source
+    (first-citation) answerable items per canonical document, opt-in via
+    `required_docs`; banned-dep guard extended to `ragas`/`deepeval`/`fastembed`
+    and run in the `ui` job too.
+  - **#34 docs/UX drift cleanup:** `query --index` and `index info` reject
+    path traversal; `cache-stats` requires a regular file; no green `OK` after
+    a `WARN`; rerank table no longer hardcodes a provider label; annotator
+    `qa-<doc>-NNN` ids, `UNANSWERABLE_TARGET = 15`, single unanswerable sidebar
+    line; ARCHITECTURE/WORKFLOW_STATE staleness fixes.
+- **Golden QA dataset versioning:** `data/eval/golden_qa.jsonl` is versioned on
+  `main` (PR #29 merged); derived `golden_qa.resolved.json` and
+  `smoke_qa_ids.json` remain git-ignored.
 
 ## 4. Active blockers and decisions
 
-1. **PR #28 is blocked on human review** (branch protection; auto-merge off).
-   It carries the Python 3.11/3.12/3.13 CI matrix + docs refresh. It is the
-   single owner of the matrix; do not re-add the matrix to other branches.
-2. **PR #29 is a draft** because golden QA is only 19/120 items. It should not
-   merge until `rag-eval dataset validate --strict` passes.
-3. **`fix/review-hardening` is stacked on `feat/golden-qa`.** Merge order:
-   #28 (review) → #29 (after golden QA complete) → rebase/retarget
-   review-hardening to `main` → merge. Keep merges as merge commits, not
-   squash/rebase.
-4. **Golden QA authoring is the critical path.** It is manual human work and
-   blocks the metrics phase. Do not auto-generate items.
-5. **README rewrite** was committed on `fix/review-hardening` (previously
-   uncommitted user work — preserved verbatim).
-6. **Known minor limitations** (accepted, in `ARCHITECTURE.md` §12):
+1. **Golden QA authoring is the critical path.** It is manual human work and
+   blocks the metrics phase. Do not auto-generate items. Current state: 19/120
+   items; 25/30 docs lack the ≥3 primary-source items the strict gate requires.
+2. **No open PRs.** #28–#34 are merged. The repo squash-merges PRs
+   (`allow_merge_commit: false`); older guidance about merge-commit integration
+   is stale — branch from `main`, keep branches single-purpose, squash-merge.
+3. **The CI matrix (3.11/3.12/3.13) lives on `main`** (PR #28). Do not
+   re-add or fork it on feature branches.
+4. **Known minor limitations** (accepted, in `ARCHITECTURE.md` §12):
    `HybridRetriever.close()` partial-cleanup path if `cache.close()` raises;
    `_usage_token_count` treats `total_tokens: 0` as missing; best-effort table
    cap; deferred nested ruled-grid table dedup.
+5. **Pillow Dependabot alert is an accepted risk** (no patched release; the
+   vulnerable `ImageMath` path is never used). See `IMPLEMENTATION_PLAN.md` §9;
+   re-check on every `uv.lock` change.
 
 ## 5. Next steps (in order)
 
-1. Human reviews/merges **PR #28**; after merge, rebase `feat/golden-qa` and
-   `fix/review-hardening` onto `main` (no conflicts expected on `ci.yml` because
-   review-hardening no longer edits it; `WORKFLOW_STATE.md` may need a small
-   wording merge).
-2. Human reviews the stacked `fix/review-hardening` PR; merge after #29 /
-   retarget to `main`.
-3. Author golden QA in batches of 10–15 on `feat/golden-qa` until 110–120 items:
+1. **Author golden QA (human work — the only blocker).** Batches of 10–15 items
+   until 110–120 total:
    - category targets: `single_fact 30`, `tabular_numeric 25`, `multi_hop 25`,
      `conditional_policy 25`, `unanswerable 15`;
-   - primary-source coverage: every one of the 30 docs ≥ 3 items;
-   - after each batch: `uv run rag-eval dataset validate` → commit only
-     `data/eval/golden_qa.jsonl`; keep PR #29 draft.
-4. When `uv run rag-eval dataset validate --strict` exits 0: mark PR #29 ready
-   for review and merge.
-5. Only then start **Phase 5 retrieval metrics** (`docs/IMPLEMENTATION_PLAN.md`
+   - primary-source coverage: every one of the 30 docs ≥ 3 items (25 docs are
+     currently at 0; `fda-device-mdds` needs 1 more);
+   - per batch: author in the Streamlit annotator, run
+     `uv run rag-eval dataset validate` (expect 0 problems), commit **only**
+     `data/eval/golden_qa.jsonl` on a fresh branch from `main`, open a PR.
+2. When `uv run rag-eval dataset validate --strict` exits 0, merge the dataset
+   PR; that closes Phase 4.
+3. Only then start **Phase 5 retrieval metrics** (`docs/IMPLEMENTATION_PLAN.md`
    §4): `Recall@k`, `MRR@k`, `nDCG@k` in `src/rag_eval/evals/`, tests, CLI
    entrypoint, report; then Phase 6 (LLM-as-judge) and Phase 7 (CI eval gate).
-6. Update `docs/WORKFLOW_STATE.md` (counts/statuses) and this handoff when
+4. Update `docs/WORKFLOW_STATE.md` (counts/statuses) and this handoff when
    state changes; keep `IMPLEMENTATION_PLAN.md` status table current.
+5. Housekeeping (done 2026-12-24, for context): merged local branches were
+   deleted (only `backup/fix-review-hardening` remains), and the stale untracked
+   root snapshots (`ARCHITECTURE.md`, `HANDOFF.md`, `PLAN.md`,
+   `repomix-output.xml`) were removed — tracked `docs/` files are canonical.
 
 ## 6. Runbook (Windows PowerShell, repo root)
 
 ```powershell
 uv sync                                   # core + dev deps (uv.lock)
-uv run pytest -q                          # offline suite (expect 439 passed)
+uv run pytest -q                          # offline suite (expect 488 passed)
 uv run pytest -q -W error::ResourceWarning
 uv run ruff check src tests scripts
 uv run mypy src tests scripts
@@ -162,8 +183,8 @@ download`/`scan-local`.
   `PermissionError`; always publish through `atomic.py` (`replace_with_retry`).
 - **Offline tests only:** every HTTP call uses `httpx.MockTransport`; never add
   live network calls or credential requirements to `pytest`.
-- **Python floor:** `requires-python >= 3.11`; rim/mypy target `py311`. CI
-  matrix (3.11/3.12/3.13) is in PR #28.
+- **Python floor:** `requires-python >= 3.11`; ruff/mypy target `py311`. CI
+  matrix (3.11/3.12/3.13) is on `main` (PR #28 merged).
 - **No direct `main` pushes:** branch protection blocks them; PRs need review.
   Never amend/rebase/force-push shared history; never bypass hooks.
 - **Staging hygiene:** explicit `git add <path>` only (never `-A`/`.`); check
@@ -191,7 +212,7 @@ download`/`scan-local`.
 | `docs/ARCHITECTURE.md` | Stack/versions, schema, invariants, do-not-touch |
 | `docs/WORKFLOW_STATE.md` | What was done + verification evidence tables |
 | `src/rag_eval/cli.py` | Every CLI command and its behavior |
-| `src/rag_eval/evals/dataset_validator.py` | Strict gate + smoke split + `MIN_ITEMS`/`MIN_PER_CATEGORY` |
+| `src/rag_eval/evals/dataset_validator.py` | Strict gate + smoke split + `MIN_ITEMS`/`MIN_PER_CATEGORY`/`MIN_PER_DOC` |
 | `src/rag_eval/pipeline/index.py` | `compute_index_id`, `corpus_digest`, atomic index publish |
 | `src/rag_eval/pipeline/retriever.py` | Retrieval modes + identity checks |
 | `src/rag_eval/providers/llm.py` | Router, caching, structured output |
