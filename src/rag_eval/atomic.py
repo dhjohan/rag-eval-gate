@@ -21,8 +21,10 @@ def replace_with_retry(src: Path, dst: Path, *, attempts: int = 5) -> None:
 
     Windows keeps the target open briefly after a reader touches it (AV scans,
     console processes), so ``os.replace`` can fail with ``PermissionError`` on
-    the first attempt. A short linear retry absorbs the usual case; if nothing
-    works, the error propagates and the caller's tmp file is unlinked.
+    the first attempt. A short linear retry absorbs the usual case; if every
+    attempt fails, the last ``PermissionError`` propagates. Nothing is cleaned
+    up here: ``src`` (a staged file or directory) is left in place and the
+    caller decides whether to unlink it.
     """
     if attempts < 1:
         raise ValueError("attempts must be >= 1")
