@@ -622,7 +622,7 @@ resolved (`lines 19  valid 19  resolved 19  problems 0`). `--strict` still
 fails coverage: 19 items < `MIN_ITEMS = 100`, and `unanswerable` (2) is below
 `MIN_PER_CATEGORY = 3`.
 
-Current verification: `pytest -q` → **425 passed**; `ruff` and `mypy` clean.
+Current verification: `pytest -q` → **444 passed**; `ruff` and `mypy` clean.
 The atomic-write, type-safety, and shared-identifier cleanups, plus the audit
 remediation branches and the 2026-12-17 re-parse, are on `main`.
 
@@ -669,11 +669,23 @@ A two-pass code review (static + targeted probes) found and fixed:
 - **Google embeddings**: the configured `base_url` is forwarded to the
   `google-genai` client (was silently ignored).
 - **Packaging**: license metadata moves to PEP 639 (`license = "MIT"`).
-- **CI**: the Python 3.11/3.12/3.13 matrix is prepared in
-  `chore/ci-matrix-and-docs` (PR #28, awaiting review) and is not duplicated
-  here.
+- **CI**: the Python 3.11/3.12/3.13 matrix landed via PR #28
+  (`chore/ci-matrix-and-docs`), so both CI jobs run across all three versions.
 - **Agent docs**: `docs/IMPLEMENTATION_PLAN.md`, `docs/ARCHITECTURE.md`, and
   `docs/HANDOFF.md` capture the roadmap, system reference, and current state.
 
 Verification: `ruff` and `mypy` clean; `pytest -q` → **439 passed**.
+
+## Merged follow-ups (2026-12-23)
+
+- PR #28 (`chore/ci-matrix-and-docs`): both CI jobs run on Python 3.11, 3.12,
+  and 3.13; workflow state refreshed.
+- PR #29 (`feat/golden-qa`): the hand-authored golden QA dataset is versioned at
+  19 validated items (authoring remains in progress toward 120).
+- PR #30 (`fix/review-hardening`): atomic-write retries, parser/download
+  hardening, citation digest checks, zero-vector rejection, and Google base_url
+  forwarding; agent docs and README updated.
+
+Latest verification on `main` plus the docs/UX cleanup: `ruff` and `mypy` clean;
+`pytest -q` → **444 passed**.
 

@@ -269,7 +269,10 @@ to `chunks ORDER BY rowid`; finite and non-zero. `manifest.json`
 - Strategies: **C1** `fixed_token` (token windows from tiktoken spans), **C2**
   `structure_aware` (heading/paragraph/table structure), **C3**
   `contextual_heading` (C2 spans + `[Document: … | Section: … | Effective: …]`
-  prefix in `index_text`; `raw_text` identical to C2).
+  prefix in `index_text`). C3 subtracts prefix tokens from both `max_tokens` and
+  `hard_max_table_tokens` (floor of 1 token), bounds the section path to its
+  deepest 80 characters, and clamps overlap to half the content budget; its
+  spans/`raw_text` match C2 only while the prefix does not change the splits.
 - `index.sqlite`, `vectors.npy`, `manifest.json` are staged in a temp sibling
   directory and swapped in with a backup rollback on failure.
 
@@ -286,7 +289,9 @@ Validator (`dataset_validator.py`): resolves each quote uniquely on the cited
 page (exact, then whitespace-flexible regex; cross-page spans allowed; ambiguity
 rejected with a longer-quote suggestion; wrong page diagnosed). Rejects anchors
 whose stored `doc_text_sha256` differs from the current canonical document.
-Strict gate: `MIN_ITEMS = 100`, `MIN_PER_CATEGORY = 3`, plus document coverage.
+Strict gate: `MIN_ITEMS = 100`, `MIN_PER_CATEGORY = 3`, plus per-document
+coverage (`MIN_PER_DOC = 3` answerable items whose primary/first citation
+targets each canonical document).
 Smoke split: deterministic stratified (`seed=42`), default 15 items.
 
 ### 5.5 Provider request/trace records
@@ -310,7 +315,7 @@ pages, section_path, raw_text, index_text, score).
 | 8 | **Quota before network:** atomic reservation per `(provider, window_date)`; non-positive limits refused; slot returned on transport error / 429 / 401 / 403, kept on 5xx (deliberate) | `cache/sqlite_cache.py`, `providers/rate_limit.py` |
 | 9 | **Atomic publication:** temp file/dir + `os.replace` retried on transient Windows locks; index publish keeps a backup for rollback; stale canonical outputs removed on parse failure | `atomic.py`, `pipeline/index.py`, `ingest/downloader.py`, `cli.py` |
 | 10 | **No local ML / no eval frameworks:** banned-dep guard in CI; only numpy + SQLite FTS5 + CPU PDF libs | `.github/workflows/ci.yml`, `AGENTS.md` |
-| 11 | **Offline tests:** all HTTP through `httpx.MockTransport`; tokenizer/embedder injectable; no credentials needed | `tests/` (439 tests) |
+| 11 | **Offline tests:** all HTTP through `httpx.MockTransport`; tokenizer/embedder injectable; no credentials needed | `tests/` (444 tests) |
 | 12 | **Derived outputs ignored:** `golden_qa.resolved.json`, `smoke_qa_ids.json` are git-ignored; only `golden_qa.jsonl` is versioned | `.gitignore` |
 | 13 | **Golden data is hand-authored:** no agent generation; only 5 schema fixtures in `tests/fixtures/` | `AGENTS.md` |
 | 14 | **Secrets never in YAML/git:** `api_key_env` indirection; CLI prints `yes`/`no` | `config.py`, `cli.py` |
