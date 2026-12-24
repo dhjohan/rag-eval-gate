@@ -63,3 +63,22 @@ jobs:
 
       - name: Annotator app tests (streamlit AppTest)
         run: uv run pytest -q tests/test_annotator_app.py
+
+  # The branch-protection ruleset requires the exact context "lint and offline
+  # tests". The matrix jobs above report per-version names, so this aggregator
+  # re-publishes the required context. Do not rename without updating the
+  # ruleset. Runs even if the matrix fails so the context flips to failure
+  # instead of being skipped (skipped would be ambiguous for required checks).
+  lint:
+    name: lint and offline tests
+    runs-on: ubuntu-latest
+    needs: [offline]
+    if: always()
+    steps:
+      - name: Require offline matrix to succeed
+        run: |
+          if [ "${{ needs.offline.result }}" != "success" ]; then
+            echo "::error::offline matrix result: ${{ needs.offline.result }}"
+            exit 1
+          fi
+          echo "lint and offline tests passed"
