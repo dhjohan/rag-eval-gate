@@ -42,7 +42,7 @@ DEFAULT_DOCS_DIR = Path("data/processed/docs")
 DEFAULT_DATASET = Path("data/eval/golden_qa.jsonl")
 TARGET_MIN = 100
 TARGET_MAX = 120
-UNANSWERABLE_TARGET = 12
+UNANSWERABLE_TARGET = 15
 
 
 class AnnotatorDataError(RuntimeError):
@@ -84,17 +84,22 @@ def _atomic_write_jsonl(path: Path, items: Sequence[dict[str, Any]]) -> None:
     atomic_write_text(path, text)
 
 
-def _next_qa_id(items: Sequence[dict[str, Any]]) -> str:
-    """First free ``qa_NNN`` id; non-string/unhashable ``qa_id`` values are ignored."""
+def _next_qa_id(items: Sequence[dict[str, Any]], doc_id: str = "") -> str:
+    """First free ``qa-<doc>-NNN`` id; non-string/unhashable ids are ignored."""
     used: set[str] = set()
     for item in items:
         qa_id = item.get("qa_id")
         if isinstance(qa_id, str):
             used.add(qa_id)
+    prefix = doc_id.strip().strip("-")
     index = 1
-    while f"qa_{index:03d}" in used:
+    if not prefix:
+        while f"qa-{index:03d}" in used:
+            index += 1
+        return f"qa-{index:03d}"
+    while f"qa-{prefix}-{index:03d}" in used:
         index += 1
-    return f"qa_{index:03d}"
+    return f"qa-{prefix}-{index:03d}"
 
 
 def _blank_draft(qa_id: str, doc_id: str) -> dict[str, Any]:
@@ -369,7 +374,9 @@ def main() -> None:
     if "token" not in st.session_state:
         st.session_state.token = 0
     if "draft" not in st.session_state:
-        st.session_state.draft = _blank_draft(_next_qa_id(existing), doc_ids[0])
+        st.session_state.draft = _blank_draft(
+            _next_qa_id(existing, doc_ids[0]), doc_ids[0]
+        )
         st.session_state.draft_source = "<new>"
     if "citations" not in st.session_state:
         st.session_state.citations = [
@@ -406,6 +413,8 @@ def main() -> None:
             text=f"{total} / {TARGET_MAX} items (target {TARGET_MIN}-{TARGET_MAX})",
         )
         for category in CATEGORY_VALUES:
+            if category == "unanswerable":
+                continue
             st.write(f"{category}: {counts.get(category, 0)}")
         st.write(
             f"unanswerable: {counts.get('unanswerable', 0)} / ~{UNANSWERABLE_TARGET}"
@@ -688,8 +697,13 @@ def main() -> None:
         st.session_state.flash = (
             f"{'updated' if replaced else 'added'} {item.qa_id}"
         )
+        next_doc_id = (
+            item.citations[0].doc_id
+            if item.citations
+            else (selected_doc if selected_doc in doc_ids else doc_ids[0])
+        )
         st.session_state.draft = _blank_draft(
-            _next_qa_id(current), st.session_state.draft.get("doc_id", doc_ids[0])
+            _next_qa_id(current, next_doc_id), next_doc_id
         )
         st.session_state.citations = [
             {"doc_id": EMPTY_DOC_ID, "page_num": 1, "evidence_quote": ""}

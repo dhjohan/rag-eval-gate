@@ -111,10 +111,16 @@ def test_atomic_write_jsonl_uses_unique_same_dir_tmp_names(
 
 def test_next_qa_id_skips_ids_already_used() -> None:
     module = _module()
-    items = [{"qa_id": "qa_001"}, {"qa_id": "qa_002"}, {"qa_id": "qa_004"}]
+    items = [
+        {"qa_id": "qa-rfw-001"},
+        {"qa_id": "qa-rfw-002"},
+        {"qa_id": "qa-rfw-004"},
+        {"qa_id": "qa-other-001"},
+    ]
 
-    assert module._next_qa_id(items) == "qa_003"
-    assert module._next_qa_id([]) == "qa_001"
+    assert module._next_qa_id(items, "rfw") == "qa-rfw-003"
+    assert module._next_qa_id([], "rfw") == "qa-rfw-001"
+    assert module._next_qa_id(items, "fda-device-mdds") == "qa-fda-device-mdds-001"
 
 
 def test_next_qa_id_ignores_non_string_and_unhashable_qa_ids() -> None:
@@ -125,11 +131,12 @@ def test_next_qa_id_ignores_non_string_and_unhashable_qa_ids() -> None:
         {"qa_id": 42},
         {"qa_id": None},
         {},
-        {"qa_id": "qa_001"},
+        {"qa_id": "qa-mdds-001"},
     ]
 
-    assert module._next_qa_id(items) == "qa_002"
-    assert module._next_qa_id([{"qa_id": 7}]) == "qa_001"
+    assert module._next_qa_id(items, "mdds") == "qa-mdds-002"
+    assert module._next_qa_id([{"qa_id": 7}], "mdds") == "qa-mdds-001"
+    assert module._next_qa_id([], "") == "qa-001"
 
 
 def test_read_raw_entries_keeps_line_numbers_and_skips_blank_lines(
@@ -252,6 +259,16 @@ def _fill_new_draft(at: Any, qa_id: str) -> None:
     category = next(sb for sb in at.selectbox if sb.label == "Category")
     category.set_value("unanswerable")
     at.run()
+
+
+def test_apptest_default_new_qa_id_uses_document_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at, _ = _run_app(monkeypatch, tmp_path, "")
+
+    assert not at.exception
+    qa_input = next(ti for ti in at.text_input if ti.label == "qa_id")
+    assert qa_input.value == "qa-synthetic-doc-001"
 
 
 def test_apptest_unreadable_dataset_shows_error_and_leaves_file_untouched(
