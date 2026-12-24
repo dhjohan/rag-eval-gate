@@ -15,6 +15,9 @@ BANNED_MODULES = (
     "unstructured",
     "easyocr",
     "ollama",
+    "ragas",
+    "deepeval",
+    "fastembed",
 )
 
 

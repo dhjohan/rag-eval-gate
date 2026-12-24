@@ -43,6 +43,7 @@ DEFAULT_SMOKE_SIZE = 15
 DEFAULT_SEED = 42
 MIN_ITEMS = 100
 MIN_PER_CATEGORY = 3
+MIN_PER_DOC = 3
 
 
 class DatasetError(RuntimeError):
@@ -73,6 +74,7 @@ class ValidateResult:
     resolved: list[GoldenQAItem]
     problems: list[DatasetProblem]
     smoke_ids: list[str] = field(default_factory=list)
+    doc_ids: list[str] = field(default_factory=list)
 
     @property
     def error_count(self) -> int:
@@ -510,6 +512,7 @@ def validate_dataset(
         resolved=resolved,
         problems=problems,
         smoke_ids=build_smoke_split(resolved, smoke_size=smoke_size, seed=seed),
+        doc_ids=sorted(documents),
     )
 
 
@@ -518,8 +521,15 @@ def coverage_problems(
     *,
     min_items: int = MIN_ITEMS,
     min_per_category: int = MIN_PER_CATEGORY,
+    required_docs: Sequence[str] | None = None,
+    min_per_doc: int = MIN_PER_DOC,
 ) -> list[str]:
-    """Strict-mode coverage checks (item count and per-category floors)."""
+    """Strict-mode coverage checks (item, category, and per-document floors).
+
+    When ``required_docs`` is provided, every listed document must appear as
+    the primary source (first citation) of at least ``min_per_doc`` answerable
+    items. Unanswerable items never count toward document coverage.
+    """
     problems: list[str] = []
     if len(items) < min_items:
         problems.append(
@@ -532,6 +542,21 @@ def coverage_problems(
                 f"category '{category}' has {count} items; at least "
                 f"{min_per_category} are required"
             )
+    if required_docs is not None:
+        primary_counts: dict[str, int] = {doc_id: 0 for doc_id in required_docs}
+        for item in items:
+            if item.unanswerable or not item.citations:
+                continue
+            primary = item.citations[0].doc_id
+            if primary in primary_counts:
+                primary_counts[primary] += 1
+        for doc_id in sorted(primary_counts):
+            count = primary_counts[doc_id]
+            if count < min_per_doc:
+                problems.append(
+                    f"document '{doc_id}' has {count} primary-source items; "
+                    f"at least {min_per_doc} are required"
+                )
     return problems
 
 
