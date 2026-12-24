@@ -766,6 +766,7 @@ def test_cli_download_warns_when_no_documents_are_configured(tmp_path: Path) -> 
 
     assert result.exit_code == 0, result.output
     assert "no documents configured" in result.output
+    assert "OK    corpus is ready" not in result.output
     assert (raw / "manifest.json").is_file()
 
 

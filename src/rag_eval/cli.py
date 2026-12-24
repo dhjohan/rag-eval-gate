@@ -240,8 +240,8 @@ def _report_rerank(
     typer.echo("Rerank")
     typer.echo(
         _table(
-            ("provider", "model", "top_n", "key", "status"),
-            [("jina", cfg.model, str(cfg.top_n), "yes" if has_key else "no", status)],
+            ("model", "top_n", "key", "status"),
+            [(cfg.model, str(cfg.top_n), "yes" if has_key else "no", status)],
         )
     )
     return 1 if status == "ready" else 0
@@ -261,6 +261,20 @@ def _status(enabled: bool, configured: bool, has_key: bool, unresolved: tuple[st
 
 def _is_retrieval_mode(value: str) -> TypeGuard[RetrievalMode]:
     return value in RETRIEVAL_MODES
+
+
+def _resolve_index_dir(out_dir: Path, index_id: str) -> Path | None:
+    """Resolve ``index_id`` to a directory directly under ``out_dir``.
+
+    Returns ``None`` when ``index_id`` escapes ``out_dir`` (e.g. ``../``, an
+    absolute path, or a nested path), so callers never read manifests or SQLite
+    files outside the configured index root.
+    """
+    base_dir = out_dir.resolve()
+    target_dir = (out_dir / index_id).resolve()
+    if target_dir.parent != base_dir:
+        return None
+    return target_dir
 
 
 def _live_probe(
@@ -330,7 +344,7 @@ def cache_stats(
     """Show cache and quota table sizes."""
     settings = Settings()
     path = cache_path if cache_path is not None else settings.rag_eval_cache_path
-    if not path.exists():
+    if not path.is_file():
         typer.secho(f"FAIL  cache not found: {path}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
     with SqliteCache(path) as cache:
@@ -409,6 +423,7 @@ def corpus_download(
             "WARN  no documents configured in the corpus manifest",
             fg=typer.colors.YELLOW,
         )
+        return
 
     if summary.has_failures:
         if allow_partial:
@@ -802,6 +817,7 @@ def dataset_validate(
             "valid items",
             fg=typer.colors.YELLOW,
         )
+        return
     typer.secho("OK    dataset validated", fg=typer.colors.GREEN)
 
 
@@ -992,14 +1008,22 @@ def index_info(
         Console().print(table)
         return
 
+    target_dir = _resolve_index_dir(Path(out_dir), index_id)
+    if target_dir is None:
+        typer.secho(
+            f"FAIL  invalid index id {index_id!r}; it must name a directory inside {out_dir}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
     try:
-        manifest = read_manifest(Path(out_dir) / index_id)
+        manifest = read_manifest(target_dir)
     except IndexBuildError as exc:
         typer.secho(f"FAIL  {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
 
     typer.echo(f"index_id    {manifest.index_id}")
-    typer.echo(f"path        {Path(out_dir) / index_id}")
+    typer.echo(f"path        {target_dir}")
     typer.echo(f"strategy    {manifest.chunk_config.strategy}")
     typer.echo(
         f"chunking    max_tokens={manifest.chunk_config.max_tokens} "
@@ -1101,11 +1125,20 @@ def query(
                 raise typer.Exit(code=1)
             index_id = manifests[0].index_id
 
+    target_dir = _resolve_index_dir(Path(out_dir), index_id)
+    if target_dir is None:
+        typer.secho(
+            f"FAIL  invalid index id {index_id!r}; it must name a directory inside {out_dir}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
     settings = Settings()
     config_path = config if config is not None else settings.rag_eval_providers_config
     try:
         with HybridRetriever(
-            Path(out_dir) / index_id,
+            target_dir,
             mode=mode,
             top_k=top_k,
             providers_config_path=config_path,

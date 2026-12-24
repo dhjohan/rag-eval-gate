@@ -872,6 +872,44 @@ def test_cli_validate_smoke_out_equal_to_out_fails_without_writing(
     assert out.read_text(encoding="utf-8") == "keep resolved"
 
 
+def test_cli_validate_with_problems_warns_without_green_ok(tmp_path: Path) -> None:
+    docs_dir = _write_cli_docs(tmp_path)
+    dataset = tmp_path / "golden.jsonl"
+    good = _item("qa_good", "single_fact").model_copy(
+        update={"citations": [_anchor(1, "cybersecurity plan")]}
+    )
+    bad = _item("qa_bad", "single_fact").model_copy(
+        update={"citations": [_anchor(1, "missing")]}
+    )
+    dataset.write_text(
+        "\n".join(
+            json.dumps(item.model_dump(mode="json")) for item in (good, bad)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "resolved.json"
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "dataset",
+            "validate",
+            "--input",
+            str(dataset),
+            "--docs-dir",
+            str(docs_dir),
+            "--out",
+            str(out),
+        ],
+    )
+
+    assert result.exit_code == 0, _combined(result)
+    assert "WARN  1 problem(s)" in result.output
+    assert "OK    dataset validated" not in result.output
+    assert out.is_file()
+
+
 def test_cli_validate_strict_fails_on_small_dataset(tmp_path: Path) -> None:
     docs_dir = _write_cli_docs(tmp_path)
     out = tmp_path / "resolved.json"

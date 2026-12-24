@@ -1067,6 +1067,57 @@ def test_cli_index_build_and_info(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "chunks" in detail.output
 
 
+def test_cli_index_info_rejects_path_traversal(tmp_path: Path) -> None:
+    out_dir = tmp_path / "indexes"
+    out_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    manifest = {
+        "schema_version": 1,
+        "index_id": "outside",
+        "chunk_config": {
+            "strategy": "structure_aware",
+            "max_tokens": 32,
+            "overlap_tokens": 4,
+            "hard_max_table_tokens": 900,
+        },
+        "embedding_provider": "jina",
+        "embedding_model": "jina-test",
+        "dims": 64,
+        "corpus_sha256": "0" * 64,
+        "chunk_count": 1,
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "pipeline_version": "2",
+        "embedding_task_type": "",
+    }
+    (outside / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        app, ["index", "info", "../outside", "--out-dir", str(out_dir)]
+    )
+
+    assert result.exit_code == 1
+    assert "invalid index id" in result.output
+    assert "chunks" not in result.output
+
+
+def test_cli_query_rejects_index_path_traversal(tmp_path: Path) -> None:
+    out_dir = tmp_path / "indexes"
+    out_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "manifest.json").write_text("{}", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        app,
+        ["query", "anything", "--index", "../outside", "--out-dir", str(out_dir)],
+    )
+
+    assert result.exit_code == 1
+    assert "invalid index id" in result.output
+    assert "chunks" not in result.output
+
+
 def test_cli_fixed_token_defaults_to_512(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

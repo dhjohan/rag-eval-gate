@@ -258,6 +258,32 @@ def test_cache_stats_requires_an_existing_cache() -> None:
     assert "cache not found" in result.output
 
 
+def test_cache_stats_rejects_a_directory_cache_path(tmp_path: Path) -> None:
+    directory = tmp_path / "cache-dir"
+    directory.mkdir()
+
+    result = runner.invoke(app, ["cache-stats", "--cache", str(directory)])
+
+    assert result.exit_code == 1
+    assert "cache not found" in result.output
+
+
+def test_doctor_rerank_table_does_not_hardcode_jina_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = yaml.safe_load(_providers_config(tmp_path).read_text(encoding="utf-8"))
+    payload["rerank"]["model"] = "custom-reranker"
+    custom = tmp_path / "custom.yaml"
+    custom.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    monkeypatch.setenv("RAG_EVAL_PROVIDERS_CONFIG", str(custom))
+
+    result = runner.invoke(app, ["doctor"])
+
+    rerank_section = result.output.split("Rerank", 1)[1]
+    assert "custom-reranker" in rerank_section
+    assert "jina" not in rerank_section
+
+
 # -- query index auto-detection ------------------------------------------------
 
 
