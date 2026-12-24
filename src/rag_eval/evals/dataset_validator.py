@@ -532,14 +532,16 @@ def coverage_problems(
     """
     problems: list[str] = []
     if len(items) < min_items:
+        noun = "item" if len(items) == 1 else "items"
         problems.append(
-            f"dataset has {len(items)} items; at least {min_items} are required"
+            f"dataset has {len(items)} {noun}; at least {min_items} are required"
         )
     for category in CATEGORY_VALUES:
         count = sum(1 for item in items if item.category == category)
         if count < min_per_category:
+            noun = "item" if count == 1 else "items"
             problems.append(
-                f"category '{category}' has {count} items; at least "
+                f"category '{category}' has {count} {noun}; at least "
                 f"{min_per_category} are required"
             )
     if required_docs is not None:
@@ -553,8 +555,9 @@ def coverage_problems(
         for doc_id in sorted(primary_counts):
             count = primary_counts[doc_id]
             if count < min_per_doc:
+                noun = "item" if count == 1 else "items"
                 problems.append(
-                    f"document '{doc_id}' has {count} primary-source items; "
+                    f"document '{doc_id}' has {count} primary-source {noun}; "
                     f"at least {min_per_doc} are required"
                 )
     return problems
@@ -664,6 +667,7 @@ __all__ = [
     "DEFAULT_SMOKE_SIZE",
     "MIN_ITEMS",
     "MIN_PER_CATEGORY",
+    "MIN_PER_DOC",
     "CitationError",
     "DatasetError",
     "DatasetProblem",
