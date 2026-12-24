@@ -8,10 +8,12 @@ the next provider rather than stitched together from two models.
 from __future__ import annotations
 
 import random
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 import numpy as np
@@ -139,6 +141,28 @@ def _classify_google_error(exc: BaseException) -> tuple[bool, float | None]:
     return True, None
 
 
+_VERSION_SEGMENT = re.compile(r"^v\d+(?:alpha|beta)?\d*$")
+
+
+def _validate_google_base_url(base_url: str | None) -> None:
+    """Reject a base URL that already carries an API-version path segment.
+
+    ``google-genai`` builds request URLs as ``{base_url}/{api_version}/{path}``,
+    so including ``/v1beta`` here would produce a duplicated version segment
+    (for example ``/v1beta/v1/models/...``). Custom proxy path prefixes remain
+    allowed; only a trailing version-shaped segment is rejected.
+    """
+    if not base_url:
+        return
+    path = urlsplit(base_url).path.rstrip("/")
+    if path and _VERSION_SEGMENT.match(path.rsplit("/", 1)[-1]):
+        raise EmbeddingError(
+            "google embedding base_url must not include an API version segment; "
+            f"use the host origin and set api_version instead (got {base_url!r})",
+            retryable=False,
+        )
+
+
 class GoogleEmbeddingBackend:
     """Gemini embeddings through the official ``google-genai`` SDK."""
 
@@ -150,13 +174,16 @@ class GoogleEmbeddingBackend:
         dims: int,
         timeout_s: float = 60.0,
         base_url: str | None = None,
+        api_version: str | None = "v1beta",
         client: Any | None = None,
     ) -> None:
+        _validate_google_base_url(base_url)
         self._api_key = api_key
         self.model = model
         self.dims = dims
         self.timeout_s = timeout_s
         self.base_url = base_url
+        self.api_version = api_version or "v1beta"
         self._client = client
         self._owns_client = client is None
 
@@ -182,6 +209,7 @@ class GoogleEmbeddingBackend:
                 http_options=types.HttpOptions(
                     timeout=int(self.timeout_s * 1000),
                     base_url=self.base_url,
+                    api_version=self.api_version,
                 ),
             )
         return self._client
@@ -290,6 +318,11 @@ class JinaEmbeddingBackend:
             )
         except httpx.HTTPError as exc:
             raise EmbeddingError(f"jina embedding transport error: {exc}", retryable=True) from exc
+        if 300 <= response.status_code < 400:
+            raise EmbeddingError(
+                f"jina embedding HTTP {response.status_code}: redirect not followed",
+                retryable=False,
+            )
         if response.status_code >= 400:
             retryable = response.status_code == 429 or response.status_code >= 500
             retry_after: float | None = None
@@ -623,6 +656,7 @@ def _default_backend(
             dims=cfg.dims,
             timeout_s=cfg.timeout_s,
             base_url=cfg.base_url,
+            api_version=cfg.api_version or "v1beta",
         )
     if model.startswith("jina-"):
         return JinaEmbeddingBackend(
