@@ -273,8 +273,7 @@ FAIL  no usable LLM provider            # exit 1, unchanged from Phase 0
 
 $ python -m uv run rag-eval corpus download
 total 0  ok 0  failed 0
-WARN  no documents configured in the corpus manifest
-OK    corpus is ready                   # empty corpus, manifest written, exit 0
+WARN  no documents configured in the corpus manifest   # exit 0, manifest written
 
 $ python -m uv run rag-eval corpus scan-local
 no PDFs found in data\raw               # exit 0
@@ -492,8 +491,10 @@ integration, generator, or evaluation metrics/runners were started.
 ### Design decisions
 
 1. **One hard invariant everywhere.** Every chunk satisfies
-   `document.full_text[start_char:end_char] == raw_text`. C2 and C3 share a
-   single structural pass, so their spans and `raw_text` are identical.
+   `document.full_text[start_char:end_char] == raw_text`. C2 and C3 share one
+   structural pass, but C3 subtracts its context prefix from the token budget,
+   so once the prefix is large enough their spans diverge (for small prefixes
+   the spans and `raw_text` coincide).
 2. **Byte→char mapping, not decoding.** C1 walks the tokenizer's per-token
    character spans. `TiktokenTokenizer` maps cumulative UTF-8 byte lengths from
    `decode_tokens_bytes` to codepoint boundaries (floor the start, ceil the

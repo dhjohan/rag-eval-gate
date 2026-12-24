@@ -85,8 +85,8 @@ installs with `uv sync --frozen`. Declared floors are in `pyproject.toml`; the
   `click` 8.5.1, `packaging` 26.3.
 - CI: GitHub Actions, `ubuntu-latest`, `actions/checkout@v4`,
   `astral-sh/setup-uv@v6`; jobs `offline` (ruff, mypy, pytest, banned-dep guard)
-  and `ui` (streamlit annotator tests, `--extra ui`). Python 3.11/3.12/3.13
-  matrix is prepared in `chore/ci-matrix-and-docs` (PR #28, awaiting review).
+  and `ui` (streamlit annotator tests, `--extra ui`). Both jobs run a Python
+  3.11/3.12/3.13 matrix (PR #28, merged).
 
 ### Banned dependencies (CI-enforced, never add)
 
@@ -139,7 +139,7 @@ rag-eval-gate/
 │   │   └── rate_limit.py         # TokenBucket, TokenBucketTPM, DailyQuota, ProviderLimiter
 │   └── tools/
 │       └── annotator_app.py      # optional Streamlit UI (lazy-imported, `ui` extra)
-├── tests/                        # fully offline pytest suite (439 tests)
+├── tests/                        # fully offline pytest suite (no network/credentials)
 │   └── fixtures/sample_golden_qa.jsonl  # 5 schema fixtures only
 └── data/                         # git-ignored except data/eval/golden_qa.jsonl
     ├── raw/                      # 30 PDFs + manifest.json (pinned by SHA-256)
@@ -458,4 +458,3 @@ rag-eval query "<query>" --mode bm25|dense|hybrid_rrf|rerank [--top-k N]
 - Nested ruled-grid table dedup in parsing remains deferred pending corpus-level
   investigation (no parser changes without evidence).
 - No retrieval metrics / judge / eval gate yet (see `IMPLEMENTATION_PLAN.md`).
-- Python 3.11–3.13 CI matrix awaits PR #28 review.
