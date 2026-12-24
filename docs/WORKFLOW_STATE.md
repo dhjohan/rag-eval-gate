@@ -642,3 +642,38 @@ query-side retriever over the built indexes is already implemented; deterministi
 retrieval metrics and any LLM-as-judge work come after the golden set is complete
 and validated. Metrics must not be built against a partial dataset.
 
+## Review remediation (2026-12-21)
+
+A two-pass code review (static + targeted probes) found and fixed:
+
+- **Atomic writes**: `os.replace` is retried on transient Windows locks
+  (`replace_with_retry` in `atomic.py`); the PDF downloader's publish uses the
+  same helper instead of a bare `Path.replace`.
+- **Structured output**: `_parse_structured` no longer discards valid JSON that
+  merely contains a literal `</think>` inside a string (the reasoning-prefix
+  stripping now requires no JSON object in the prefix).
+- **Citation invariance**: `resolve_citation` now rejects anchors whose stored
+  `doc_text_sha256` no longer matches the current canonical document (a stale
+  digest in the resolved output is an error, not a silent overwrite).
+- **Canonical parsing**: tables are not extracted on any non-zero-rotated page
+  (pdfplumber reverses/permutes cells there); pymupdf text lines are kept
+  instead, so citation text stays exact.
+- **Corpus parse**: per-document fault tolerance (unreadable or missing PDFs and
+  write failures no longer abort or leave stale canonical output); parse first,
+  then atomically replace; stale output removed on failure.
+- **Corpus download**: a local PDF that fails verification is re-downloaded when
+  a `source_url` is configured; `scan-local` skips an unreadable PDF instead of
+  aborting.
+- **Index build**: zero-norm rows are rejected instead of silently persisted;
+  unreadable canonical files surface as `IndexBuildError`.
+- **Google embeddings**: the configured `base_url` is forwarded to the
+  `google-genai` client (was silently ignored).
+- **Packaging**: license metadata moves to PEP 639 (`license = "MIT"`).
+- **CI**: the Python 3.11/3.12/3.13 matrix is prepared in
+  `chore/ci-matrix-and-docs` (PR #28, awaiting review) and is not duplicated
+  here.
+- **Agent docs**: `docs/IMPLEMENTATION_PLAN.md`, `docs/ARCHITECTURE.md`, and
+  `docs/HANDOFF.md` capture the roadmap, system reference, and current state.
+
+Verification: `ruff` and `mypy` clean; `pytest -q` → **439 passed**.
+

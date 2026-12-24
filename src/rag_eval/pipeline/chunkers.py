@@ -186,6 +186,10 @@ def _table_parts(
     header only in ``index_text`` (returned as the third tuple field).
     ``cap`` defaults to ``config.hard_max_table_tokens`` and bounds the
     header-plus-rows text that ends up in ``index_text``.
+
+    The cap is best effort: when the header alone exceeds ``cap``, the header
+    is always emitted whole and ``index_text`` overshoots it. Rows are never
+    dropped or reordered.
     """
     cap = cap if cap is not None else config.hard_max_table_tokens
     relative = list(_iter_lines(block.text))

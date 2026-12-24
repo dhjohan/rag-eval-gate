@@ -44,7 +44,7 @@ DocStatus = Literal["downloaded", "local_verified", "failed"]
 CORPUS_HEADER = """\
 # Corpus manifest for the rag-eval-gate FDA digital-health PDF set.
 #
-# Target: 20-25 PDFs from FDA's digital-health / software-as-a-medical-device
+# Target: 30 PDFs from FDA's digital-health / software-as-a-medical-device
 # material. FDA's own Excel export does not expose raw PDF URLs, so this file is
 # the single source of truth for what the corpus contains and where it came from.
 #
@@ -383,9 +383,12 @@ def scan_local_pdfs(raw_dir: str | Path, config_path: str | Path) -> ScanResult:
     added: list[str] = []
     skipped: list[tuple[str, str]] = []
 
-    pdf_paths = sorted(
-        path for path in raw.iterdir() if path.is_file() and path.suffix.lower() == ".pdf"
-    )
+    try:
+        pdf_paths = sorted(
+            path for path in raw.iterdir() if path.is_file() and path.suffix.lower() == ".pdf"
+        )
+    except OSError as exc:
+        raise ManifestError(f"cannot list PDF files in {raw}: {exc}") from exc
     for path in pdf_paths:
         if path.resolve() in tracked_paths:
             skipped.append((path.name, "already tracked"))
@@ -394,6 +397,10 @@ def scan_local_pdfs(raw_dir: str | Path, config_path: str | Path) -> ScanResult:
             digest, _size = verify_pdf_file(path)
         except PdfValidationError as exc:
             skipped.append((path.name, str(exc)))
+            continue
+        except OSError as exc:
+            # A locked or unreadable PDF must not abort the whole scan.
+            skipped.append((path.name, f"unreadable: {exc}"))
             continue
         if digest in tracked_hashes:
             skipped.append((path.name, "duplicate content (sha256 already tracked)"))

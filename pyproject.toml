@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Evals-first, CI-gated RAG over a messy corpus using free-tier cloud APIs."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 dependencies = [
     "google-genai>=3.6.1",
     "httpx>=0.28.1",

@@ -1,6 +1,6 @@
 # Corpus manifest for the rag-eval-gate FDA digital-health PDF set.
 #
-# Target: 20-25 PDFs from FDA's digital-health / software-as-a-medical-device
+# Target: 30 PDFs from FDA's digital-health / software-as-a-medical-device
 # material. FDA's own Excel export does not expose raw PDF URLs, so this file is
 # the single source of truth for what the corpus contains and where it came from.
 #

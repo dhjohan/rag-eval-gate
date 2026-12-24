@@ -417,7 +417,8 @@ def test_local_first_verification_makes_no_http_requests(tmp_path: Path) -> None
     assert summary.entries[1].sha256 == hashlib.sha256(derived).hexdigest()
 
 
-def test_corrupt_local_file_fails_without_network(tmp_path: Path) -> None:
+def test_corrupt_local_file_triggers_redownload(tmp_path: Path) -> None:
+    payload = make_pdf()
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "fda-corrupt.pdf").write_bytes(make_html())
@@ -435,7 +436,37 @@ def test_corrupt_local_file_fails_without_network(tmp_path: Path) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
-        raise AssertionError("a corrupt local file must not trigger a download")
+        return httpx.Response(200, content=payload)
+
+    summary = download_corpus(config, raw, transport=transport(handler), wait=lambda _: 0.0)
+
+    entry = summary.entries[0]
+    assert entry.status == "downloaded"
+    # The corrupt file is replaced by the freshly downloaded, verified bytes.
+    assert (raw / "fda-corrupt.pdf").read_bytes() == payload
+    assert entry.sha256 == hashlib.sha256(payload).hexdigest()
+    assert len(calls) == 1
+
+
+def test_corrupt_local_file_without_source_url_fails_with_hint(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "fda-corrupt.pdf").write_bytes(make_html())
+    config = write_corpus(
+        tmp_path,
+        [
+            {
+                "doc_id": "fda-corrupt",
+                "title": "Corrupt",
+                "local_filename": "fda-corrupt.pdf",
+            }
+        ],
+    )
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        raise AssertionError("without source_url there is nothing to re-download")
 
     summary = download_corpus(config, raw, transport=transport(handler))
 
@@ -443,6 +474,7 @@ def test_corrupt_local_file_fails_without_network(tmp_path: Path) -> None:
     assert entry.status == "failed"
     assert entry.error is not None
     assert "local file failed verification" in entry.error
+    assert "delete the corrupt file" in entry.error
     assert calls == []
     # The corrupt file is preserved for inspection instead of being overwritten.
     assert (raw / "fda-corrupt.pdf").exists()
@@ -722,6 +754,33 @@ def test_scan_local_suffixes_colliding_slugs(tmp_path: Path) -> None:
 def test_scan_local_requires_a_raw_directory(tmp_path: Path) -> None:
     with pytest.raises(ManifestError, match="raw directory not found"):
         scan_local_pdfs(tmp_path / "missing", tmp_path / "corpus.yaml")
+
+
+def test_scan_local_skips_unreadable_pdfs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    good = make_pdf(2000)
+    (raw / "fda-good.pdf").write_bytes(good)
+    (raw / "locked.pdf").write_bytes(make_pdf(1500))
+    config = tmp_path / "corpus.yaml"
+
+    def fake_verify(path: Path, *, expected_sha256: str | None = None) -> tuple[str, int]:
+        if Path(path).name == "locked.pdf":
+            raise PermissionError(13, "Permission denied", str(path))
+        return verify_pdf_file(path, expected_sha256=expected_sha256)
+
+    monkeypatch.setattr("rag_eval.ingest.manifest.verify_pdf_file", fake_verify)
+
+    result = scan_local_pdfs(raw, config)
+
+    assert result.added == ["fda-good"]
+    skipped = dict(result.skipped)
+    assert "locked.pdf" in skipped
+    assert "unreadable" in skipped["locked.pdf"]
+    # The file was skipped, not silently added; the scanned file is registered.
+    assert [d.doc_id for d in load_corpus_config(config).documents] == ["fda-good"]
 
 
 def test_scan_local_is_case_insensitive_on_all_platforms(tmp_path: Path) -> None:

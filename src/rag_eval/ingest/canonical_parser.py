@@ -7,7 +7,11 @@ be resolved by slicing ``full_text``.
 Pipeline per page:
 
 1. Extract tables with ``pdfplumber`` and align their boxes into pymupdf's
-   (unrotated, CropBox-relative) coordinate space.
+   (unrotated, CropBox-relative) coordinate space. Tables are **skipped** on
+   pages with a non-zero rotation: ``pdfplumber`` garbles cell text for
+   180°/270° pages (reverses it, and permutes row order), so the extracted
+   lines from pymupdf are used instead — citations stay exact, table
+   structure is not recovered on rotated pages.
 2. Reject degenerate table detections and render the rest as Markdown.
 3. Extract text at line granularity with pymupdf, excluding lines that belong to
    a validated table.
@@ -113,8 +117,16 @@ def parse_pdf(
             for index in range(pm_doc.page_count):
                 pm_page = pm_doc.load_page(index)
                 pl_page = pl_doc.pages[index]
-                transform = _page_transform(pm_page, pl_page)
-                tables = _extract_tables(pm_page, pl_page, transform)
+                # pdfplumber's rotated-page table extraction garbles cell
+                # text for 180°/270° pages (reverses it, and permutes row
+                # order) and is unreliable for 90°, so tables are skipped on
+                # any non-zero rotation: text lines from pymupdf (which reads
+                # rotated text correctly) are kept instead. Citation text
+                # stays exact either way.
+                tables = []
+                if not pm_page.rotation:
+                    transform = _page_transform(pm_page, pl_page)
+                    tables = _extract_tables(pm_page, pl_page, transform)
                 lines = _extract_lines(pm_page, [table.rect for table in tables])
                 pages.append(
                     _Page(

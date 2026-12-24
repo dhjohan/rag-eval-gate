@@ -247,20 +247,26 @@ def test_cropbox_offset_alignment(tmp_path: Path) -> None:
 
 
 def test_rotated_page_table_alignment(tmp_path: Path) -> None:
-    path = tmp_path / "rotated.pdf"
-    doc = fitz.open()
-    page = doc.new_page(width=400, height=600)
-    _two_by_two_table(page, 100, 100)
-    page.set_rotation(90)
-    doc.save(path)
-    doc.close()
+    # pdfplumber's rotated-page table extraction garbles cell text for
+    # 180°/270° pages (reverses it, and permutes row order), so the parser
+    # skips table extraction on any non-zero rotation: text lines from pymupdf
+    # (which reads rotated text correctly) are kept instead. Citation text
+    # stays exact either way.
+    for rotation in (90, 180, 270):
+        path = tmp_path / f"rotated{rotation}.pdf"
+        doc = fitz.open()
+        page = doc.new_page(width=400, height=600)
+        _two_by_two_table(page, 100, 100)
+        page.set_rotation(rotation)
+        doc.save(path)
+        doc.close()
 
-    document = _parse(path)
-    text = document.pages[0].text
+        document = _parse(path)
+        text = document.pages[0].text
 
-    assert document.table_count == 1
-    for word in ["A\\|B", "C", "D", "E", "F"]:
-        assert text.count(word) == 1
+        assert document.table_count == 0
+        for word in ["A|B", "C", "D", "E", "F"]:
+            assert text.count(word) == 1
 
 
 # -- offsets ----------------------------------------------------------------
@@ -608,6 +614,110 @@ def test_cli_parse_removes_stale_output_when_current_document_fails(
     assert not stale.exists()
 
 
+def _prepare_cli_parse_case(
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, Path]:
+    """Create a raw PDF, manifest, config, and a stale canonical output."""
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    pdf = raw / "fda-test.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=600)
+    page.insert_text(fitz.Point(72, 100), "Hello corpus", fontsize=11)
+    doc.save(pdf)
+    doc.close()
+    digest = sha256_file(pdf)
+
+    manifest = tmp_path / "manifest.json"
+    _write_manifest(manifest, pdf, digest)
+    config = tmp_path / "corpus.yaml"
+    write_corpus_config(
+        config,
+        [
+            CorpusDocument(
+                doc_id="fda-test",
+                title="Test doc",
+                local_filename="fda-test.pdf",
+                expected_sha256=digest,
+            )
+        ],
+    )
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "fda-test.json").write_text("stale", encoding="utf-8")
+    return manifest, config, raw, out_dir
+
+
+def test_cli_parse_unreadable_pdf_reports_row_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest, config, raw, out_dir = _prepare_cli_parse_case(tmp_path)
+
+    def locked(path: Path) -> str:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr("rag_eval.cli.sha256_file", locked)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "corpus",
+            "parse",
+            "--manifest",
+            str(manifest),
+            "--config",
+            str(config),
+            "--raw-dir",
+            str(raw),
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+
+    output = _combined_output(result)
+    assert result.exit_code == 1
+    assert "unreadable file" in output
+    assert "Traceback" not in output
+    assert not (out_dir / "fda-test.json").exists()
+
+
+def test_cli_parse_write_failure_removes_stale_output_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest, config, raw, out_dir = _prepare_cli_parse_case(tmp_path)
+    monkeypatch.setattr(
+        "rag_eval.ingest.canonical_parser._default_token_counter",
+        lambda: offline_counter,
+    )
+
+    def fail_write(document: CanonicalDocument, directory: Path) -> Path:
+        raise PermissionError(13, "Permission denied", str(directory))
+
+    monkeypatch.setattr("rag_eval.cli.write_canonical_document", fail_write)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "corpus",
+            "parse",
+            "--manifest",
+            str(manifest),
+            "--config",
+            str(config),
+            "--raw-dir",
+            str(raw),
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+
+    output = _combined_output(result)
+    assert result.exit_code == 1
+    assert "write failed" in output
+    assert "Traceback" not in output
+    assert not (out_dir / "fda-test.json").exists()
+
+
 def test_cli_parse_fails_without_manifest(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         app,
@@ -703,6 +813,21 @@ def test_cli_stats_warning_and_alert(tmp_path: Path) -> None:
         ["corpus", "stats", "--docs-dir", str(docs), "--max-tokens", "700000"],
     )
     assert result.exit_code == 1
+
+
+def test_cli_stats_skips_unreadable_canonical_file(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    _write_canonical(docs, "small", 100)
+    # A directory named *.json makes read_text raise OSError (IsADirectoryError
+    # or PermissionError depending on platform); stats must warn and continue.
+    (docs / "broken.json").mkdir()
+
+    result = CliRunner().invoke(app, ["corpus", "stats", "--docs-dir", str(docs)])
+
+    output = _combined_output(result)
+    assert result.exit_code == 0
+    assert "WARN  skipping broken.json" in output
+    assert "documents 1" in result.output
 
 
 def test_cli_stats_without_documents_warns(tmp_path: Path) -> None:

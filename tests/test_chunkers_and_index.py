@@ -34,6 +34,7 @@ from rag_eval.pipeline.index import (
     compute_index_id,
     corpus_digest,
     default_embedder,
+    load_documents,
     read_manifest,
 )
 from rag_eval.pipeline.models import PIPELINE_VERSION, ChunkConfig
@@ -690,12 +691,11 @@ def test_build_index_rebuilds_when_corpus_changes(tmp_path: Path) -> None:
     assert len(embedder.calls) == 2
 
 
-def test_build_index_zero_vectors_stay_finite(tmp_path: Path) -> None:
-    result = _build(tmp_path, embedder=_ZeroEmbedder())
-
-    vectors = np.load(result.index_dir / "vectors.npy")
-    assert np.all(np.isfinite(vectors))
-    assert np.allclose(vectors, 0.0)
+def test_build_index_rejects_zero_vectors(tmp_path: Path) -> None:
+    # A zero-norm row would be persisted as a silent all-zero vector, which is
+    # unrankable by dense search; the build must fail instead.
+    with pytest.raises(IndexBuildError, match="zero vector"):
+        _build(tmp_path, embedder=_ZeroEmbedder())
 
 
 def test_build_index_rejects_non_finite_vectors(tmp_path: Path) -> None:
@@ -738,6 +738,23 @@ def test_load_documents_rejects_duplicate_doc_ids_before_embedder(
             embedder=embedder,
         )
     assert embedder.calls == []
+
+
+def test_load_documents_wraps_os_error_on_unreadable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs_dir = tmp_path / "docs"
+    _write_document(docs_dir, _build_document(["alpha beta"]))
+
+    def unreadable(path: Path) -> Any:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr("rag_eval.pipeline.index.load_canonical_document", unreadable)
+
+    with pytest.raises(
+        IndexBuildError, match=r"invalid canonical document synthetic-doc\.json"
+    ):
+        load_documents(docs_dir)
 
 
 def test_index_id_includes_task_type_and_pipeline_version() -> None:

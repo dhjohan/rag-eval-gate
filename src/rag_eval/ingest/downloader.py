@@ -3,7 +3,8 @@
 Design rules:
 
 * A document already on disk is verified and reused; the network is never
-  touched for it.
+  touched for it. One exception: if the local file fails verification and a
+  ``source_url`` is configured, it is re-downloaded rather than kept dead.
 * Downloads stream into ``<name>.pdf.tmp`` and are validated (magic bytes,
   minimum size, optional SHA-256) *before* an atomic ``os.replace`` publishes
   them, so an interrupted transfer or an HTML WAF page can never masquerade as
@@ -30,7 +31,7 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from rag_eval.atomic import unique_temp_path
+from rag_eval.atomic import replace_with_retry, unique_temp_path
 from rag_eval.ingest.manifest import (
     DEFAULT_CORPUS_CONFIG_PATH,
     DEFAULT_MANIFEST_FILENAME,
@@ -161,23 +162,17 @@ class PdfDownloader:
         local_path = str(target)
         source_url = document.source_url
 
+        local_error: str | None = None
         if target.is_file():
             try:
                 digest, size = verify_pdf_file(target, expected_sha256=document.expected_sha256)
             except PdfValidationError as exc:
-                return ManifestEntry(
-                    doc_id=doc_id,
-                    title=title,
-                    category=category,
-                    effective_date=effective_date,
-                    local_path=local_path,
-                    source_url=source_url,
-                    status="failed",
-                    error=f"local file failed verification: {exc}",
-                )
+                local_error = f"local file failed verification: {exc}"
             except OSError as exc:
                 # A file that exists but cannot be stat'ed/read (permissions,
-                # AV lock, dangling handle) must not abort the whole run.
+                # AV lock, dangling handle) must not abort the whole run; it is
+                # also not re-downloaded — replacing such a file usually fails
+                # and would not help anyway.
                 return ManifestEntry(
                     doc_id=doc_id,
                     title=title,
@@ -188,19 +183,30 @@ class PdfDownloader:
                     status="failed",
                     error=f"local file could not be read: {exc}",
                 )
-            return ManifestEntry(
-                doc_id=doc_id,
-                title=title,
-                category=category,
-                effective_date=effective_date,
-                local_path=local_path,
-                source_url=source_url,
-                sha256=digest,
-                bytes=size,
-                status="local_verified",
-            )
+            else:
+                return ManifestEntry(
+                    doc_id=doc_id,
+                    title=title,
+                    category=category,
+                    effective_date=effective_date,
+                    local_path=local_path,
+                    source_url=source_url,
+                    sha256=digest,
+                    bytes=size,
+                    status="local_verified",
+                )
 
         if source_url is None:
+            if local_error is not None:
+                error = (
+                    f"{local_error}; delete the corrupt file at {target} or add "
+                    "source_url to the corpus config"
+                )
+            else:
+                error = (
+                    f"missing locally and no source_url configured; place the PDF at "
+                    f"{target} or add source_url to the corpus config"
+                )
             return ManifestEntry(
                 doc_id=doc_id,
                 title=title,
@@ -209,10 +215,7 @@ class PdfDownloader:
                 local_path=local_path,
                 source_url=source_url,
                 status="failed",
-                error=(
-                    f"missing locally and no source_url configured; place the PDF at "
-                    f"{target} or add source_url to the corpus config"
-                ),
+                error=error,
             )
 
         try:
@@ -222,6 +225,9 @@ class PdfDownloader:
                 expected_sha256=document.expected_sha256,
             )
         except DownloadError as exc:
+            error = str(exc)
+            if local_error is not None:
+                error = f"{local_error}; re-download also failed: {error}"
             return ManifestEntry(
                 doc_id=doc_id,
                 title=title,
@@ -230,7 +236,7 @@ class PdfDownloader:
                 local_path=local_path,
                 source_url=source_url,
                 status="failed",
-                error=str(exc),
+                error=error,
             )
         except httpx.HTTPError as exc:
             return ManifestEntry(
@@ -342,7 +348,7 @@ class PdfDownloader:
         )
 
         # Atomic publish: readers never observe a partially written .pdf.
-        tmp.replace(target)
+        replace_with_retry(tmp, target)
         return digest.hexdigest(), size
 
 
