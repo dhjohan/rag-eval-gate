@@ -309,22 +309,34 @@ def _save_vectors(path: Path, vectors: np.ndarray) -> None:
         np.save(handle, vectors)
 
 
-def _is_fresh(index_dir: Path, index_id: str, corpus_sha256: str) -> bool:
+def _load_fresh_manifest(
+    index_dir: Path, index_id: str, corpus_sha256: str
+) -> IndexManifest | None:
+    """Return the stored manifest when the index is complete and current.
+
+    Returns ``None`` (rather than raising) when the index is missing, stale, or
+    its manifest is unreadable/invalid, so callers can fall through to a rebuild.
+    Returning the parsed manifest here also lets the caller reuse it instead of
+    re-reading ``manifest.json``, which would otherwise be a second unguarded
+    read that could race with a concurrent deletion or corruption.
+    """
     manifest_path = index_dir / "manifest.json"
     if not manifest_path.is_file():
-        return False
+        return None
     try:
         manifest = IndexManifest.model_validate_json(
             manifest_path.read_text(encoding="utf-8")
         )
     except (ValueError, OSError):
-        return False
+        return None
     if manifest.index_id != index_id or manifest.corpus_sha256 != corpus_sha256:
-        return False
-    return all(
+        return None
+    if not all(
         (index_dir / name).is_file()
         for name in ("index.sqlite", "vectors.npy", "manifest.json")
-    )
+    ):
+        return None
+    return manifest
 
 
 def build_index(
@@ -353,17 +365,16 @@ def build_index(
     output_root.mkdir(parents=True, exist_ok=True)
     final_dir = output_root / index_id
 
-    if not force and _is_fresh(final_dir, index_id, corpus_sha256):
-        manifest = IndexManifest.model_validate_json(
-            (final_dir / "manifest.json").read_text(encoding="utf-8")
-        )
-        return IndexBuildResult(
-            index_id=index_id,
-            index_dir=final_dir,
-            manifest=manifest,
-            chunk_count=manifest.chunk_count,
-            skipped=True,
-        )
+    if not force:
+        fresh_manifest = _load_fresh_manifest(final_dir, index_id, corpus_sha256)
+        if fresh_manifest is not None:
+            return IndexBuildResult(
+                index_id=index_id,
+                index_dir=final_dir,
+                manifest=fresh_manifest,
+                chunk_count=fresh_manifest.chunk_count,
+                skipped=True,
+            )
 
     chunks = chunk_documents(documents, config, resolved_tokenizer)
     if not chunks:

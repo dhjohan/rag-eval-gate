@@ -682,6 +682,23 @@ def test_build_index_skips_when_fresh_and_force_rebuilds(tmp_path: Path) -> None
     assert len(embedder.calls) == 2
 
 
+def test_build_index_rebuilds_when_fresh_manifest_is_corrupt(tmp_path: Path) -> None:
+    # A corrupt/unreadable manifest on an otherwise-fresh index must fall back to
+    # a clean rebuild, not raise a raw ValueError/OSError out of the second read.
+    embedder = _FakeEmbedder()
+    first = _build(tmp_path, embedder=embedder)
+    (first.index_dir / "manifest.json").write_text("{not json", encoding="utf-8")
+
+    rebuilt = _build(tmp_path, embedder=embedder)
+
+    assert not rebuilt.skipped
+    assert len(embedder.calls) == 2
+    # The rebuilt manifest is valid again.
+    assert json.loads(
+        (rebuilt.index_dir / "manifest.json").read_text(encoding="utf-8")
+    )["index_id"] == rebuilt.index_id
+
+
 def test_build_index_rebuilds_when_corpus_changes(tmp_path: Path) -> None:
     embedder = _FakeEmbedder()
     _build(tmp_path, embedder=embedder)
