@@ -53,10 +53,12 @@ def _read_raw_entries(path: Path) -> list[tuple[int, dict[str, Any]]]:
     """Read the JSONL source as ``(1-based line number, raw dict)`` pairs."""
     if not path.is_file():
         return []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise AnnotatorDataError(f"cannot read dataset {path}: {exc}") from exc
     entries: list[tuple[int, dict[str, Any]]] = []
-    for line_number, line in enumerate(
-        path.read_text(encoding="utf-8").splitlines(), start=1
-    ):
+    for line_number, line in enumerate(lines, start=1):
         stripped = line.strip()
         if not stripped:
             continue
@@ -693,7 +695,11 @@ def main() -> None:
                 break
         if not replaced:
             current.append(item.model_dump(mode="json"))
-        _atomic_write_jsonl(dataset_path, current)
+        try:
+            _atomic_write_jsonl(dataset_path, current)
+        except OSError as exc:
+            st.error(f"could not write dataset {dataset_path}: {exc}")
+            return
         st.session_state.flash = (
             f"{'updated' if replaced else 'added'} {item.qa_id}"
         )

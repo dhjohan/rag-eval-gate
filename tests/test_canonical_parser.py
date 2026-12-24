@@ -164,6 +164,21 @@ def test_order_items_emits_each_item_once_when_full_width_midpoints_cross() -> N
     assert set(ordered) == {"L1", "L2", "R1", "R2", "TABLE", "HEADING"}
 
 
+def test_order_band_emits_zero_width_item_at_gutter_once() -> None:
+    from rag_eval.ingest.canonical_parser import _LayoutItem, _order_band
+
+    items = [
+        _LayoutItem(50, 10, 50, 20, "BOUNDARY", "text"),
+        _LayoutItem(0, 10, 40, 20, "LEFT", "text"),
+        _LayoutItem(60, 10, 100, 20, "RIGHT", "text"),
+    ]
+
+    ordered = [entry.text for entry in _order_band(items, 50.0)]
+
+    assert sorted(ordered) == ["BOUNDARY", "LEFT", "RIGHT"]
+    assert len(ordered) == len(items)
+
+
 def test_parse_wraps_token_counter_failure(tmp_path: Path) -> None:
     # A token counter that fails (e.g. a cold cl100k_base cache with no network)
     # must surface as a clean CanonicalParseError, not a raw exception escaping

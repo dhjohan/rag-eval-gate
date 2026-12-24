@@ -396,6 +396,12 @@ class LLMRouter:
                 failures.append(ProviderFailure(name, f"bad_response:{exc}", status))
                 return None
 
+            if _finish_reason(body) == "length":
+                # A token-truncated completion is incomplete in both structured
+                # and free-form modes; fail over instead of returning/caching it.
+                failures.append(ProviderFailure(name, "truncated:finish_reason_length", status))
+                return None
+
             parsed = None
             if response_model is not None:
                 try:
@@ -597,52 +603,79 @@ def _extract_content(body: Any) -> str:
     return content
 
 
-def _parse_structured(text: str, response_model: type[BaseModel]) -> BaseModel:
-    cleaned = text.strip()
-    # Reasoning models (e.g. Nemotron Ultra) wrap answers in
-    # <think>...</think> blocks; strip them before JSON parsing.
-    cleaned = re.sub(
-        r"<think>.*?</think>",
-        "",
-        cleaned,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    # Some models omit the opening tag and only emit a closing one; drop the
-    # reasoning prefix in that case. Only strip when the prefix carries no
-    # JSON object: a literal "</think>" inside the JSON payload must not
-    # cause the prefix to be discarded.
-    closing = re.search(r"</think>", cleaned, flags=re.IGNORECASE)
-    if closing:
-        prefix, suffix = cleaned[: closing.start()], cleaned[closing.end():]
-        if "{" not in prefix:
-            cleaned = suffix.strip()
+def _finish_reason(body: Any) -> str | None:
+    if not isinstance(body, dict):
+        return None
+    choices = body.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    reason = choices[0].get("finish_reason")
+    return reason if isinstance(reason, str) else None
 
-    fence = re.search(
-        r"```(?:[A-Za-z0-9_-]+)?\s*(.*?)\s*```",
-        cleaned,
-        flags=re.DOTALL,
-    )
-    if fence is not None:
-        cleaned = fence.group(1).strip()
-    elif cleaned.startswith("```"):
-        # Unclosed fence: drop the opening marker and an optional language tag.
-        cleaned = cleaned[3:]
-        if cleaned[:4].lower() == "json":
-            cleaned = cleaned[4:]
-        cleaned = cleaned.strip()
 
+def _decode_json_payload(text: str) -> Any:
+    """Decode JSON from ``text`` or the first JSON object embedded in prose."""
     try:
-        data = json.loads(cleaned)
+        return json.loads(text)
     except json.JSONDecodeError:
-        # Some models wrap JSON in prose; decode the first complete object and
-        # ignore anything that follows it (including stray closing braces).
-        start = cleaned.find("{")
-        if start == -1:
-            raise LLMError("model did not return valid JSON") from None
+        pass
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    last_error: json.JSONDecodeError | None = None
+    while start != -1:
         try:
-            data, _end = json.JSONDecoder().raw_decode(cleaned, start)
+            data, _end = decoder.raw_decode(text, start)
+            return data
         except json.JSONDecodeError as exc:
-            raise LLMError(f"model did not return valid JSON: {exc}") from exc
+            last_error = exc
+        start = text.find("{", start + 1)
+    if last_error is None:
+        raise LLMError("model did not return valid JSON")
+    raise LLMError(f"model did not return valid JSON: {last_error}") from last_error
+
+
+def _parse_structured(text: str, response_model: type[BaseModel]) -> BaseModel:
+    raw = text.strip()
+    try:
+        # Valid JSON must be parsed before any think/fence cleanup: a JSON
+        # string field may legitimately contain a code fence or literal think
+        # tags, and regex-stripping them would corrupt the outer object.
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        cleaned = raw
+        # Reasoning models (e.g. Nemotron Ultra) wrap answers in
+        # <think>...</think> blocks; strip them before JSON parsing.
+        cleaned = re.sub(
+            r"<think>.*?</think>",
+            "",
+            cleaned,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        # Some models omit the opening tag and only emit a closing one; drop the
+        # reasoning prefix in that case. Only strip when the prefix carries no
+        # JSON object: a literal "</think>" inside the JSON payload must not
+        # cause the prefix to be discarded.
+        closing = re.search(r"</think>", cleaned, flags=re.IGNORECASE)
+        if closing:
+            prefix, suffix = cleaned[: closing.start()], cleaned[closing.end():]
+            if "{" not in prefix:
+                cleaned = suffix.strip()
+
+        fence = re.search(
+            r"```(?:[A-Za-z0-9_-]+)?\s*(.*?)\s*```",
+            cleaned,
+            flags=re.DOTALL,
+        )
+        if fence is not None:
+            cleaned = fence.group(1).strip()
+        elif cleaned.startswith("```"):
+            # Unclosed fence: drop the opening marker and an optional language tag.
+            cleaned = cleaned[3:]
+            if cleaned[:4].lower() == "json":
+                cleaned = cleaned[4:]
+            cleaned = cleaned.strip()
+
+        data = _decode_json_payload(cleaned)
 
     try:
         return response_model.model_validate(data)

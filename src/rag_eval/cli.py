@@ -284,8 +284,13 @@ def _live_probe(
     env: dict[str, str],
 ) -> None:
     resolver = make_api_key_resolver(settings, environ=env)
+    # The live embedding probe must always hit the network; a persistent cache
+    # would replay a previous vector and mask revoked keys or endpoint errors.
+    cache_path: str | Path = (
+        ":memory:" if target == "embedding" else settings.rag_eval_cache_path
+    )
 
-    with SqliteCache(settings.rag_eval_cache_path) as cache:
+    with SqliteCache(cache_path) as cache:
         try:
             if target == "embedding":
                 client = EmbeddingClient(providers.embeddings, cache, api_key_resolver=resolver)
@@ -466,7 +471,7 @@ def corpus_parse(
         if not isinstance(documents, list):
             raise ValueError("manifest 'documents' must be a list")
         entries = [ManifestEntry.model_validate(item) for item in documents]
-    except (ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         typer.secho(f"FAIL  invalid manifest {manifest}: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
 
@@ -786,7 +791,9 @@ def dataset_validate(
     )
     typer.echo(f"categories  {category_summary}")
 
-    strict_problems = coverage_problems(result.items) if strict else []
+    strict_problems = (
+        coverage_problems(result.items, required_docs=result.doc_ids) if strict else []
+    )
     for message in strict_problems:
         typer.secho(f"FAIL  {message}", fg=typer.colors.RED, err=True)
 
@@ -828,7 +835,11 @@ def dataset_stats(
         typer.secho(f"FAIL  dataset not found: {input_path}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
-    loaded, problems = load_golden_qa(input_path)
+    try:
+        loaded, problems = load_golden_qa(input_path)
+    except DatasetError as exc:
+        typer.secho(f"FAIL  {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
     stats = dataset_statistics([entry.item for entry in loaded])
 
     category_table = Table(title="by category", header_style="bold")

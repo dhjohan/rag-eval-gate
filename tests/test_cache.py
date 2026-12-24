@@ -35,6 +35,24 @@ def test_put_embedding_rejects_wrong_dimensions(cache: SqliteCache) -> None:
         cache.put_embedding(sha256_text("x"), "model-a", 4, [0.1, 0.2, 0.3])
 
 
+@pytest.mark.parametrize(
+    "vector",
+    [
+        np.array([np.nan, 0.0, 0.0], dtype=np.float32),
+        np.array([np.inf, 0.0, 0.0], dtype=np.float32),
+        np.array([0.0, 0.0, 0.0], dtype=np.float32),
+    ],
+    ids=["nan", "inf", "zero"],
+)
+def test_get_embedding_rejects_non_finite_or_zero_vectors(
+    cache: SqliteCache, vector: np.ndarray
+) -> None:
+    digest = sha256_text("poisoned")
+    cache.put_embedding(digest, "model-a", 3, vector)
+
+    assert cache.get_embedding(digest, "model-a", 3) is None
+
+
 def test_truncated_embedding_blob_is_a_cache_miss(cache: SqliteCache) -> None:
     # A partial/corrupt BLOB (byte count not a multiple of float32) must read
     # as a miss, not raise out of get_embedding.

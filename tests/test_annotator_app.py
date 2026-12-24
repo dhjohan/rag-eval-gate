@@ -151,6 +151,15 @@ def test_read_raw_entries_keeps_line_numbers_and_skips_blank_lines(
     assert module._read_raw_entries(tmp_path / "missing.jsonl") == []
 
 
+def test_read_raw_entries_wraps_read_error(tmp_path: Path) -> None:
+    module = _module()
+    path = tmp_path / "golden.jsonl"
+    path.write_bytes(b"\xff\xfeinvalid")
+
+    with pytest.raises(module.AnnotatorDataError, match="cannot read dataset"):
+        module._read_raw_entries(path)
+
+
 def test_build_payload_copies_citations_for_answerable_items() -> None:
     module = _module()
     draft = {

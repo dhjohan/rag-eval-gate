@@ -347,6 +347,37 @@ def test_bm25_and_dense_searches_close_sqlite_connections(
     assert bm25_hits
 
 
+def test_dense_search_closes_vectors_memmap(tmp_path: Path) -> None:
+    index_dir, config = _build(tmp_path)
+    vectors_path = index_dir / "vectors.npy"
+
+    with HybridRetriever(
+        index_dir, mode="dense", embedder=_TopicEmbedder(), providers_config_path=config
+    ) as retriever:
+        assert retriever.search("cybersecurity", top_k=1)
+        # On Windows an open memmap prevents unlinking the backing file.
+        vectors_path.unlink()
+
+    assert not vectors_path.exists()
+
+
+def test_dense_search_rejects_non_finite_scores(tmp_path: Path) -> None:
+    index_dir, config = _build(tmp_path)
+    vectors_path = index_dir / "vectors.npy"
+    matrix = np.load(vectors_path)
+    matrix[0, 0] = np.nan
+    with vectors_path.open("wb") as handle:
+        np.save(handle, matrix)
+
+    with (
+        HybridRetriever(
+            index_dir, mode="dense", embedder=_TopicEmbedder(), providers_config_path=config
+        ) as retriever,
+        pytest.raises(RetrievalError, match="non-finite"),
+    ):
+        retriever.search("cybersecurity", top_k=1)
+
+
 def test_search_after_close_fails_cleanly(tmp_path: Path) -> None:
     # Use-after-close must raise a RetrievalError, not a sqlite3 error from the
     # closed embedding cache; close() is also idempotent.
