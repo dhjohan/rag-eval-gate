@@ -84,8 +84,11 @@ class SqliteCache:
         if str(self.path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn = sqlite3.connect(
+            str(self.path), timeout=30.0, check_same_thread=False
+        )
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout=30000")
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
         with self._lock, self._conn:
@@ -148,6 +151,11 @@ class SqliteCache:
             return None
         if vector.size != dims:
             # Corrupt or mismatched payload: treat as a miss rather than lying.
+            return None
+        if not np.all(np.isfinite(vector)):
+            return None
+        norm = float(np.linalg.norm(vector.astype(np.float64)))
+        if not np.isfinite(norm) or norm <= 0.0:
             return None
         return vector.copy()
 

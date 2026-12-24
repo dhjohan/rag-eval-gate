@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import random
 import threading
 from collections.abc import Callable
@@ -60,6 +61,22 @@ def test_bucket_rejects_invalid_configuration() -> None:
         TokenBucket(0)
     with pytest.raises(ValueError, match="capacity"):
         TokenBucket(60, capacity=1).acquire(5)
+
+
+@pytest.mark.parametrize(
+    "bucket_factory",
+    [
+        lambda: TokenBucket(60, capacity=10),
+        lambda: TokenBucketTPM(60000),
+    ],
+)
+@pytest.mark.parametrize("tokens", [math.nan, math.inf, -math.inf])
+def test_buckets_reject_non_finite_token_requests(
+    bucket_factory: Callable[[], object], tokens: float
+) -> None:
+    bucket = bucket_factory()
+    with pytest.raises(ValueError, match="finite"):
+        bucket.acquire(tokens)  # type: ignore[attr-defined]
 
 
 def test_tpm_bucket_carries_oversized_batches_as_debt() -> None:

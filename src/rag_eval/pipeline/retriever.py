@@ -192,16 +192,25 @@ class HybridRetriever:
             matrix = np.load(self._index_dir / "vectors.npy", mmap_mode="r")
         except (OSError, ValueError) as exc:
             raise RetrievalError(f"cannot read index vectors: {exc}") from exc
-        if matrix.ndim != 2 or matrix.shape[1] != self._manifest.dims:
-            raise RetrievalError(
-                f"vectors have shape {matrix.shape}, expected (N, {self._manifest.dims})"
-            )
-        ids = self._index_chunk_ids()
-        if matrix.shape[0] != len(ids):
-            raise RetrievalError(
-                f"vectors have {matrix.shape[0]} rows but the index has {len(ids)} chunks"
-            )
-        scores = np.asarray(matrix @ vector, dtype=np.float32)
+        try:
+            if matrix.ndim != 2 or matrix.shape[1] != self._manifest.dims:
+                raise RetrievalError(
+                    f"vectors have shape {matrix.shape}, expected (N, {self._manifest.dims})"
+                )
+            ids = self._index_chunk_ids()
+            if matrix.shape[0] != len(ids):
+                raise RetrievalError(
+                    f"vectors have {matrix.shape[0]} rows but the index has {len(ids)} chunks"
+                )
+            scores = np.asarray(matrix @ vector, dtype=np.float32)
+            if not np.all(np.isfinite(scores)):
+                raise RetrievalError(
+                    "dense similarity scores contain non-finite values"
+                )
+        finally:
+            mmap = getattr(matrix, "_mmap", None)
+            if mmap is not None:
+                mmap.close()
         order = sorted(range(len(ids)), key=lambda index: (-float(scores[index]), ids[index]))
         return [(ids[index], float(scores[index])) for index in order[:limit]]
 
@@ -251,7 +260,7 @@ class HybridRetriever:
                 f"query embedding has shape {matrix.shape}, "
                 f"expected (1, {self._manifest.dims})"
             )
-        vector = matrix[0]
+        vector = matrix[0].astype(np.float64)
         norm = float(np.linalg.norm(vector))
         if not np.isfinite(norm) or norm == 0.0:
             raise RetrievalError("query embedding has zero or non-finite norm")

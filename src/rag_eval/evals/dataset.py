@@ -60,6 +60,8 @@ class CitationAnchor(BaseModel):
             raise ValueError("end_char must be >= start_char")
         if (self.start_char is None) != (self.end_char is None):
             raise ValueError("start_char and end_char must be set together")
+        if self.page_end is not None and self.page_end < self.page_num:
+            raise ValueError("page_end must be >= page_num")
         return self
 
 
