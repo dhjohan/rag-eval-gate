@@ -568,6 +568,13 @@ def test_coverage_problems_flag_small_datasets() -> None:
     assert any("'unanswerable'" in problem for problem in problems)
 
 
+def test_min_per_doc_is_part_of_the_public_api() -> None:
+    module = importlib.import_module("rag_eval.evals.dataset_validator")
+
+    assert "MIN_PER_DOC" in module.__all__
+    assert module.MIN_PER_DOC == 3
+
+
 def test_coverage_problems_enforce_primary_source_per_required_doc() -> None:
     items = [
         _item("qa_001", "single_fact").model_copy(
@@ -602,7 +609,7 @@ def test_coverage_problems_enforce_primary_source_per_required_doc() -> None:
     # not count); doc-b has 1; doc-c is required but has none.
     assert not any("'doc-a'" in problem for problem in problems)
     assert any(
-        "document 'doc-b' has 1 primary-source items; at least 3" in problem
+        "document 'doc-b' has 1 primary-source item; at least 3" in problem
         for problem in problems
     )
     assert any(
