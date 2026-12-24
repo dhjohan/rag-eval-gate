@@ -380,8 +380,17 @@ def test_jina_backend_preserves_valid_reordered_responses() -> None:
             {"index": 0, "embedding": unit_vector()},
             {"index": 2, "embedding": unit_vector()},
         ],
+        [{"index": 0}, {"index": 1}],
     ],
-    ids=["non-object", "bool-index", "string-index", "missing-index", "duplicate", "gap"],
+    ids=[
+        "non-object",
+        "bool-index",
+        "string-index",
+        "missing-index",
+        "duplicate",
+        "gap",
+        "missing-embedding",
+    ],
 )
 def test_jina_backend_rejects_bad_indices_before_callback(data: list[Any]) -> None:
     backend = JinaEmbeddingBackend(
@@ -394,7 +403,7 @@ def test_jina_backend_rejects_bad_indices_before_callback(data: list[Any]) -> No
     )
     observed: list[tuple[int, Sequence[float]]] = []
 
-    with pytest.raises(EmbeddingError, match="jina embedding"):
+    with pytest.raises(EmbeddingError, match="jina embedding") as excinfo:
         backend.embed(
             ["alpha", "beta"],
             task_type=None,
@@ -402,6 +411,8 @@ def test_jina_backend_rejects_bad_indices_before_callback(data: list[Any]) -> No
         )
 
     assert observed == []
+    # A malformed 2xx payload is deterministic: fail over, do not retry.
+    assert excinfo.value.retryable is False
 
 
 def test_jina_backend_surfaces_http_errors() -> None:
@@ -426,8 +437,50 @@ def test_jina_backend_wraps_non_json_success() -> None:
         ),
     )
 
-    with pytest.raises(EmbeddingError, match="invalid JSON"):
+    with pytest.raises(EmbeddingError, match="invalid JSON") as excinfo:
         backend.embed(["alpha"], task_type=None)
+
+    assert excinfo.value.retryable is False
+
+
+@pytest.mark.parametrize(
+    ("embeddings", "match"),
+    [
+        ([], "no vectors"),
+        ([SimpleNamespace(values=[])], "empty vector"),
+    ],
+    ids=["no-embeddings", "empty-values"],
+)
+def test_google_backend_empty_payloads_are_not_retryable(
+    embeddings: list[Any], match: str
+) -> None:
+    class _EmptyModels:
+        def embed_content(self, *, model: str, contents: str, config: Any) -> Any:
+            return SimpleNamespace(embeddings=embeddings)
+
+    backend = GoogleEmbeddingBackend(
+        api_key="secret",
+        model="gemini-embedding-2",
+        dims=DIMS,
+        client=SimpleNamespace(models=_EmptyModels()),
+    )
+
+    with pytest.raises(EmbeddingError, match=match) as excinfo:
+        backend.embed(["alpha"], task_type=None)
+
+    assert excinfo.value.retryable is False
+
+
+def test_default_backend_unsupported_model_is_not_retryable(
+    embedding_provider: Callable[..., dict[str, Any]],
+    embeddings_config: Callable[..., EmbeddingsConfig],
+) -> None:
+    config = embeddings_config({"odd": embedding_provider(model="other-model")})
+
+    with pytest.raises(EmbeddingError, match="unsupported embedding model") as excinfo:
+        _default_backend("odd", config.providers["odd"], "key", None)
+
+    assert excinfo.value.retryable is False
 
 
 def test_duplicate_texts_are_embedded_once(
@@ -886,10 +939,24 @@ def test_embed_batch_validates_each_sub_batch(
             return vectors
 
     backend = _WrongCountBackend(max_batch=2)
-    client = single_client(embedding_provider(), embeddings_config, cache, backend)
+    config = embeddings_config({"google": embedding_provider()})
+    sleeps: list[float] = []
+    client = EmbeddingClient(
+        config,
+        cache,
+        api_key_resolver=lambda name: "secret",
+        backend_factory=lambda name, cfg, key: backend,
+        sleep=sleeps.append,
+        max_retries=2,
+    )
 
     with pytest.raises(AllEmbeddingProvidersFailed, match="returned 0 vectors"):
         client.embed_texts(["a", "b", "c"])
+
+    # The wrong-count contract violation is deterministic: the failing
+    # sub-batch is not retried (one call per sub-batch, no backoff sleeps).
+    assert len(backend.calls) == 2
+    assert sleeps == []
 
 
 def test_embed_batch_keeps_partial_progress_when_later_sub_batch_fails(
@@ -956,10 +1023,23 @@ def test_invalid_max_batch_size_is_rejected(
     cache: SqliteCache,
 ) -> None:
     backend = _SplitBackend(max_batch=0)
-    client = single_client(embedding_provider(), embeddings_config, cache, backend)
+    config = embeddings_config({"google": embedding_provider()})
+    sleeps: list[float] = []
+    client = EmbeddingClient(
+        config,
+        cache,
+        api_key_resolver=lambda name: "secret",
+        backend_factory=lambda name, cfg, key: backend,
+        sleep=sleeps.append,
+        max_retries=2,
+    )
 
     with pytest.raises(AllEmbeddingProvidersFailed, match="invalid max_batch_size"):
         client.embed_texts(["a"])
+
+    # A misconfigured backend is not transient: no retry backoff is burned.
+    assert backend.calls == []
+    assert sleeps == []
 
 
 def test_retry_resends_only_the_failed_sub_batch(

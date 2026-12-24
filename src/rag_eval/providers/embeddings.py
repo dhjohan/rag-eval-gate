@@ -46,7 +46,13 @@ _JINA_TASKS = {
 
 
 class EmbeddingError(RuntimeError):
-    """Raised when an embedding provider fails or returns unusable data."""
+    """Raised when an embedding provider fails or returns unusable data.
+
+    ``retryable=False`` marks deterministic failures — malformed 2xx payloads,
+    contract violations, and configuration errors — that a retry of the same
+    request cannot cure; the client fails over to the next provider instead of
+    burning retry attempts on them.
+    """
 
     def __init__(
         self,
@@ -246,10 +252,17 @@ class GoogleEmbeddingBackend:
                 ) from exc
             embeddings = getattr(response, "embeddings", None)
             if not embeddings:
-                raise EmbeddingError("google embedding returned no vectors")
+                # A well-formed 200 with no vectors is a protocol-level anomaly,
+                # not a transient outage; retrying the same request will not fix
+                # it, so fail over instead.
+                raise EmbeddingError(
+                    "google embedding returned no vectors", retryable=False
+                )
             values = getattr(embeddings[0], "values", None)
             if not values:
-                raise EmbeddingError("google embedding returned an empty vector")
+                raise EmbeddingError(
+                    "google embedding returned an empty vector", retryable=False
+                )
             vector = list(values)
             vectors.append(vector)
             # Report progress so a mid-batch failure does not throw away the
@@ -340,38 +353,50 @@ class JinaEmbeddingBackend:
                 retryable=retryable,
                 retry_after=retry_after,
             )
+        # Every error below is a malformed 2xx payload: the request was served,
+        # so the shape will not change on a retry. Fail over instead.
         try:
             body = response.json()
         except ValueError as exc:
-            raise EmbeddingError(f"jina embedding returned invalid JSON: {exc}") from exc
+            raise EmbeddingError(
+                f"jina embedding returned invalid JSON: {exc}", retryable=False
+            ) from exc
         if not isinstance(body, dict):
-            raise EmbeddingError("jina embedding returned a non-object payload")
+            raise EmbeddingError(
+                "jina embedding returned a non-object payload", retryable=False
+            )
         items = body.get("data")
         if not isinstance(items, list) or len(items) != len(texts):
-            raise EmbeddingError("jina embedding returned an unexpected payload")
+            raise EmbeddingError(
+                "jina embedding returned an unexpected payload", retryable=False
+            )
         for position, item in enumerate(items):
             if not isinstance(item, dict):
                 raise EmbeddingError(
-                    f"jina embedding data item {position} was not an object"
+                    f"jina embedding data item {position} was not an object",
+                    retryable=False,
                 )
             index = item.get("index")
             if isinstance(index, bool) or not isinstance(index, int):
                 raise EmbeddingError(
                     f"jina embedding data item {position} had invalid index "
-                    f"{index!r}; expected an integer"
+                    f"{index!r}; expected an integer",
+                    retryable=False,
                 )
         ordered = sorted(items, key=lambda item: item["index"])
         indices = [item["index"] for item in ordered]
         if indices != list(range(len(texts))):
             raise EmbeddingError(
                 f"jina embedding returned indices {indices}; "
-                f"expected exactly 0..{len(texts) - 1}"
+                f"expected exactly 0..{len(texts) - 1}",
+                retryable=False,
             )
         try:
             vectors = [list(item["embedding"]) for item in ordered]
         except (KeyError, TypeError) as exc:
             raise EmbeddingError(
-                f"jina embedding returned an unexpected payload: {exc}"
+                f"jina embedding returned an unexpected payload: {exc}",
+                retryable=False,
             ) from exc
         if on_vector is not None:
             for position, vector in enumerate(vectors):
@@ -599,8 +624,10 @@ class EmbeddingClient:
 
         max_batch = backend.max_batch_size
         if max_batch <= 0:
+            # A misconfigured backend cannot be fixed by retrying.
             raise EmbeddingError(
-                f"backend {type(backend).__name__} has invalid max_batch_size={max_batch}"
+                f"backend {type(backend).__name__} has invalid max_batch_size={max_batch}",
+                retryable=False,
             )
 
         def store(absolute_index: int, vector: Sequence[float]) -> None:
@@ -627,8 +654,10 @@ class EmbeddingClient:
                 on_vector=on_vector,
             )
             if len(fresh) != len(sub_batch):
+                # A backend contract violation is deterministic, not transient.
                 raise EmbeddingError(
-                    f"backend returned {len(fresh)} vectors for {len(sub_batch)} inputs"
+                    f"backend returned {len(fresh)} vectors for {len(sub_batch)} inputs",
+                    retryable=False,
                 )
             for position, vector in enumerate(fresh):
                 absolute_index = sub_batch[position]
@@ -638,7 +667,8 @@ class EmbeddingClient:
 
         if embedded != len(batch):
             raise EmbeddingError(
-                f"accumulated {embedded} vectors for {len(batch)} inputs"
+                f"accumulated {embedded} vectors for {len(batch)} inputs",
+                retryable=False,
             )
 
 
@@ -669,7 +699,8 @@ def _default_backend(
         )
     raise EmbeddingError(
         f"provider {name!r} uses unsupported embedding model {cfg.model!r}; "
-        "expected a 'gemini-embedding*' or 'jina-*' model"
+        "expected a 'gemini-embedding*' or 'jina-*' model",
+        retryable=False,
     )
 
 
