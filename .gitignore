@@ -233,3 +233,8 @@ data/indexes/
 # the artifact of record, these resolved/smoke outputs are regenerated from it.
 data/eval/golden_qa.resolved.json
 data/eval/smoke_qa_ids.json
+
+# Local-only handoff notes: a current-state snapshot for agents/maintainers on
+# this machine. Intentionally untracked so routine merges never force
+# doc-refresh PR churn; the tracked docs/ files remain the shared record.
+docs/HANDOFF.md

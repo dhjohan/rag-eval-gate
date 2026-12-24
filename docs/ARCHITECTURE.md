@@ -4,7 +4,7 @@ Status date: 2026-12-24
 Reference for how **rag-eval-gate** is built: stack and pinned versions, layout,
 conventions, storage schemas, core invariants, and what must not be touched.
 Companion docs: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) (roadmap),
-[`HANDOFF.md`](HANDOFF.md) (current state), [`WORKFLOW_STATE.md`](WORKFLOW_STATE.md)
+[`HANDOFF.md`](HANDOFF.md) (current state; local-only, untracked), [`WORKFLOW_STATE.md`](WORKFLOW_STATE.md)
 (history and evidence), [`../AGENTS.md`](../AGENTS.md) (hard rules).
 
 ## 1. System overview
@@ -107,7 +107,7 @@ rag-eval-gate/
 │   └── providers.yaml            # LLM chain, embeddings, rerank, quotas, base URLs, api_key_env
 ├── docs/
 │   ├── ARCHITECTURE.md           # this file
-│   ├── HANDOFF.md                # current state + runbook for future agents
+│   ├── HANDOFF.md                # current state + runbook (local-only, untracked)
 │   ├── IMPLEMENTATION_PLAN.md    # phased roadmap + exit criteria
 │   └── WORKFLOW_STATE.md         # chronological build log + verification evidence
 ├── scripts/

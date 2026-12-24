@@ -2,7 +2,7 @@
 
 Status date: 2026-12-24
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) (system reference),
-[`HANDOFF.md`](HANDOFF.md) (current state for agents),
+[`HANDOFF.md`](HANDOFF.md) (current state for agents; local-only, untracked),
 [`WORKFLOW_STATE.md`](WORKFLOW_STATE.md) (history + verification evidence).
 Mission and hard constraints live in [`../AGENTS.md`](../AGENTS.md); if this
 plan ever conflicts with `AGENTS.md`, `AGENTS.md` wins.
@@ -201,6 +201,7 @@ tier only; no hosted paid observability service.
 ## 11. Maintaining this plan
 
 - Update this file when a phase starts or exits (status table + notes).
-- Keep current counts and operational state in `HANDOFF.md`; keep history and
-  audit evidence in `WORKFLOW_STATE.md`; keep system reference in
-  `ARCHITECTURE.md`. Do not duplicate the same content across them.
+- Keep current counts and operational state in the local-only `HANDOFF.md`
+  (untracked); keep history and audit evidence in `WORKFLOW_STATE.md`; keep
+  system reference in `ARCHITECTURE.md`. Do not duplicate the same content
+  across them.
