@@ -16,12 +16,12 @@ without re-discovering state. Read in this order:
 | Item | State |
 | --- | --- |
 | Repo | `dhjohan/rag-eval-gate` (public GitHub); default branch `main`, branch-protected |
-| `main` | `155ecb8` — PR #34 (audit-drift cleanup); PRs #28–#34 all merged |
-| Current work branch | none pending; this handoff refresh merges via `chore/docs-audit-refresh` |
+| `main` | `8d43ac5` — PR #36 (embedding failure semantics); PRs #28–#36 all merged |
+| Current work branch | none pending; this hygiene refresh merges via `chore/post-merge-hygiene` |
 | Backup branch | local `backup/fix-review-hardening` — pre-squash snapshot of the PR #30 work; retained, superseded by `main` |
-| Open PRs | none — #28 (CI matrix), #29 (golden-qa dataset), #30 (review hardening), #31–#34 (audit-fix batches) all merged 2026-12-23/24 |
+| Open PRs | none — #28 (CI matrix), #29 (golden-qa dataset), #30 (review hardening), #31–#34 (audit-fix batches), #35 (`chore/docs-audit-refresh`) and #36 (`fix/embedding-failure-semantics`) all merged 2026-12-23/24; their local branches were deleted |
 | Working tree | clean after this handoff (ignored derived eval files + data dirs are expected) |
-| Test suite | **488 passed** offline (`pytest -q`); `ruff` and `mypy` clean (45 files); 26 annotator UI tests with the `ui` extra |
+| Test suite | **493 passed** offline (`pytest -q`); `ruff` and `mypy` clean (45 files); 26 annotator UI tests with the `ui` extra |
 | Corpus | 30 verified PDFs (~941 pages, 2,531,068 chars, 212 tables, 515,956 tokens); 30 canonical docs |
 | Indexes (pipeline 4) | `fixed_token` `0354ac553cba927f` (1,159 chunks); `structure_aware` `d76abf3f5f6b4343` (2,055); `contextual_heading` `a131a67eb4860942` (2,124); `corpus_sha256=5c3d6af0b4959b7f…` |
 | Golden QA | `data/eval/golden_qa.jsonl` (on `main`): **19 items**, 19 valid, 19 resolved, 0 problems. Categories `5/5/4/3/2`; only 5/30 docs cited. Target **120** (range 110–120) |
@@ -107,6 +107,12 @@ reference `chunk_id`.
     a `WARN`; rerank table no longer hardcodes a provider label; annotator
     `qa-<doc>-NNN` ids, `UNANSWERABLE_TARGET = 15`, single unanswerable sidebar
     line; ARCHITECTURE/WORKFLOW_STATE staleness fixes.
+- **2026-12-24 post-merge follow-ups (PRs #35–#36, merged):** #35 refreshed
+  HANDOFF/IMPLEMENTATION_PLAN to post-merge reality, including the `pillow`
+  accepted-risk note; #36 makes deterministic embedding failures fail over
+  without retrying (`retryable=False`) and exports `MIN_PER_DOC`. Post-merge
+  verification on `main` (`8d43ac5`): 493 tests passed, `ruff`/`mypy` clean,
+  ResourceWarning-clean, CI green.
 - **Golden QA dataset versioning:** `data/eval/golden_qa.jsonl` is versioned on
   `main` (PR #29 merged); derived `golden_qa.resolved.json` and
   `smoke_qa_ids.json` remain git-ignored.
@@ -116,7 +122,7 @@ reference `chunk_id`.
 1. **Golden QA authoring is the critical path.** It is manual human work and
    blocks the metrics phase. Do not auto-generate items. Current state: 19/120
    items; 25/30 docs lack the ≥3 primary-source items the strict gate requires.
-2. **No open PRs.** #28–#34 are merged. The repo squash-merges PRs
+2. **No open PRs.** #28–#36 are merged. The repo squash-merges PRs
    (`allow_merge_commit: false`); older guidance about merge-commit integration
    is stale — branch from `main`, keep branches single-purpose, squash-merge.
 3. **The CI matrix (3.11/3.12/3.13) lives on `main`** (PR #28). Do not
@@ -156,7 +162,7 @@ reference `chunk_id`.
 
 ```powershell
 uv sync                                   # core + dev deps (uv.lock)
-uv run pytest -q                          # offline suite (expect 488 passed)
+uv run pytest -q                          # offline suite (expect 493 passed)
 uv run pytest -q -W error::ResourceWarning
 uv run ruff check src tests scripts
 uv run mypy src tests scripts

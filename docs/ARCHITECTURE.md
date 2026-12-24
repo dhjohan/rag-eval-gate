@@ -1,6 +1,6 @@
 # Architecture
 
-Status date: 2026-12-21
+Status date: 2026-12-24
 Reference for how **rag-eval-gate** is built: stack and pinned versions, layout,
 conventions, storage schemas, core invariants, and what must not be touched.
 Companion docs: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) (roadmap),
